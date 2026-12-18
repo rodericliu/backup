@@ -41,6 +41,7 @@ type Config struct {
 	Log         LogConfig       `yaml:"log"`
 	Assistant   AssistantConfig `yaml:"assistant"`
 	LDAP        LDAPConfig      `yaml:"ldap"`
+	MCP         MCPConfig       `yaml:"mcp"`
 	// Timezone is used to align predicted schedules; it must match the
 	// agents' timezone. An IANA name or "Local".
 	Timezone string `yaml:"timezone"`
@@ -119,6 +120,12 @@ type AssistantConfig struct {
 	// APIKeySource is where APIKey was read from: KeySourceEnv,
 	// KeySourceFile, or empty when neither holds a key.
 	APIKeySource string `yaml:"-"`
+}
+
+// MCPConfig configures the read-only MCP endpoint /mcp, which MCP clients
+// use with personal API tokens.
+type MCPConfig struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 // LDAPConfig configures signing in with Windows AD accounts.

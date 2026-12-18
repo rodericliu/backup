@@ -112,10 +112,13 @@ type ServerInfo struct {
 	// configured timezone, which matches the agents'. Empty when the server
 	// runs with an unnamed local time zone; the browser's is used then.
 	Timezone string `json:"timezone"`
+	// MCP reports whether the MCP endpoint is enabled; personal API tokens
+	// are only offered then.
+	MCP bool `json:"mcp"`
 }
 
 func (s *Server) info(w http.ResponseWriter, r *http.Request) error {
-	return writeJSON(w, http.StatusOK, ServerInfo{Timezone: s.cfg.Zone})
+	return writeJSON(w, http.StatusOK, ServerInfo{Timezone: s.cfg.Zone, MCP: s.cfg.MCP.Enabled})
 }
 
 // zoneName names a location with its UTC offset at t, for example
