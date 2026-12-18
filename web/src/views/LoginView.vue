@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Key } from '@element-plus/icons-vue'
@@ -7,8 +7,9 @@ import AppLogo from '@/components/AppLogo.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import { t } from '@/i18n'
-import { errorMessage } from '@/api'
+import { api, ApiError, errorMessage } from '@/api'
 import { login, user } from '@/auth'
+import type { AuthConfig } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -20,6 +21,16 @@ const rules = computed<FormRules>(() => ({
   username: [{ required: true, message: t('login.usernameRequired') }],
   password: [{ required: true, message: t('login.passwordRequired') }],
 }))
+
+// Windows AD sign-in uses the same form (PRD U-10).
+const ldap = ref(false)
+onMounted(async () => {
+  try {
+    ldap.value = (await api.get<AuthConfig>('/auth/config')).ldap
+  } catch {
+    // The hint is optional.
+  }
+})
 
 async function submit() {
   if (!(await formRef.value?.validate().catch(() => false))) return
@@ -34,7 +45,7 @@ async function submit() {
       router.replace(redirect)
     }
   } catch (e) {
-    error.value = errorMessage(e)
+    error.value = e instanceof ApiError && e.code === 'DIRECTORY_UNAVAILABLE' ? t('login.directoryUnavailable') : errorMessage(e)
   } finally {
     loading.value = false
   }
@@ -52,6 +63,7 @@ async function submit() {
       <p class="auth-eyebrow">{{ $t('app.name') }}</p>
       <h1>{{ $t('login.title') }}</h1>
       <p class="auth-description">{{ $t('login.description') }}</p>
+      <el-alert v-if="ldap" :title="$t('login.ldapHint')" type="info" :closable="false" class="ldap-hint" />
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" size="large" class="auth-form" @submit.prevent="submit">
         <el-form-item :label="$t('login.username')" prop="username">
           <el-input v-model="form.username" autocomplete="username" autocapitalize="none" :spellcheck="false" autofocus />
@@ -64,7 +76,7 @@ async function submit() {
       </el-form>
       <div class="auth-footer">
         <el-icon :size="16"><Key /></el-icon>
-        {{ $t('login.footer') }}
+        {{ ldap ? $t('login.ldapFooter') : $t('login.footer') }}
       </div>
     </section>
   </main>
@@ -131,6 +143,9 @@ h1 {
   color: var(--bk-secondary);
   font-size: 0.875rem;
   line-height: 1.6;
+}
+.ldap-hint {
+  margin-block-start: 16px;
 }
 .auth-form {
   margin-block-start: 28px;

@@ -39,6 +39,8 @@ type Options struct {
 	UI fs.FS
 	// Now returns the current time; default time.Now.
 	Now func() time.Time
+	// Directory authenticates Windows AD users; nil disables AD login.
+	Directory Directory
 }
 
 // Server is the backup-server application.
@@ -48,6 +50,7 @@ type Server struct {
 	cfg    *config.Config
 	log    *slog.Logger
 	now    func() time.Time
+	dir    Directory
 
 	web   *http.ServeMux
 	agent *http.ServeMux
@@ -91,6 +94,7 @@ func New(opts Options) *Server {
 		cfg:    opts.Config,
 		log:    opts.Logger,
 		now:    opts.Now,
+		dir:    opts.Directory,
 		web:    http.NewServeMux(),
 		agent:  http.NewServeMux(),
 
@@ -106,6 +110,7 @@ func (s *Server) routes() {
 	s.agent.Handle("GET /healthz", s.handle(s.healthz))
 
 	s.web.Handle("POST "+WebAPIPrefix+"/auth/login", sameOrigin(s.handle(s.login)))
+	s.web.Handle("GET "+WebAPIPrefix+"/auth/config", s.handle(s.authConfig))
 	s.webAPI("POST /auth/logout", s.logout)
 	s.webAPI("GET /auth/me", s.me)
 	s.webAPI("POST /auth/password", s.changePassword)

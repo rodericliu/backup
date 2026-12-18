@@ -140,6 +140,12 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
+// errInvalidCredentials is the only answer to bad credentials, whatever the
+// reason, so that accounts cannot be probed.
+var errInvalidCredentials = newError(http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid username or password")
+
+// login signs in a local user with the password stored here, or else a
+// Windows AD user when LDAP is enabled.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	var req loginRequest
 	if err := readJSON(r, &req); err != nil {
@@ -150,18 +156,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		s.audit(r, nil, auditLoginBlocked, "user", req.Username, nil)
 		return newError(http.StatusTooManyRequests, "TOO_MANY_ATTEMPTS", "too many failed logins; try again in %s", loginWindow)
 	}
-	u, err := s.store.UserByName(r.Context(), req.Username)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		// Spend the same time as a real check so that usernames cannot be probed.
-		crypto.CheckPassword(dummyHash(), req.Password)
-	case err != nil:
-		return err
-	}
-	if u == nil || u.Disabled || !crypto.CheckPassword(u.PasswordHash, req.Password) {
+	u, err := s.authenticate(r, req.Username, req.Password)
+	if errors.Is(err, errInvalidCredentials) {
 		s.limiter.fail(now, req.Username, ip)
 		s.audit(r, nil, auditLoginFailed, "user", req.Username, nil)
-		return newError(http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid username or password")
+		return err
+	}
+	if err != nil {
+		return err
 	}
 	s.limiter.reset(req.Username)
 
@@ -181,8 +183,29 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		Name: SessionCookie, Value: token, Path: "/", Expires: sess.ExpiresAt,
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
 	})
-	s.audit(r, u, auditLogin, "user", fmt.Sprint(u.ID), nil)
+	s.audit(r, u, auditLogin, "user", fmt.Sprint(u.ID), map[string]any{"source": u.Source})
 	return writeJSON(w, http.StatusOK, u)
+}
+
+// authenticate checks a password: a local user's against the stored hash,
+// anyone else's against AD when LDAP is enabled.
+func (s *Server) authenticate(r *http.Request, username, password string) (*store.User, error) {
+	u, err := s.store.UserByName(r.Context(), username)
+	switch {
+	case err == nil && u.Source == store.SourceLocal:
+		if u.Disabled || !crypto.CheckPassword(u.PasswordHash, password) {
+			return nil, errInvalidCredentials
+		}
+		return u, nil
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		return nil, err
+	case s.dir != nil:
+		return s.directoryLogin(r, username, password)
+	default:
+		// Spend the same time as a real check so that usernames cannot be probed.
+		crypto.CheckPassword(dummyHash(), password)
+		return nil, errInvalidCredentials
+	}
 }
 
 // dummyHash is a bcrypt hash compared against for unknown users.

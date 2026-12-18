@@ -110,6 +110,9 @@ const en: typeof zhCN = {
     submit: 'Sign in',
     submitting: 'Signing in…',
     footer: 'You must change your password on first sign-in or after a reset',
+    ldapHint: 'You can sign in with your domain account: username, DOMAIN\\username or email, and your domain password.',
+    ldapFooter: 'Local accounts must change the password on first sign-in or after a reset; domain accounts change it in Windows AD',
+    directoryUnavailable: 'Windows AD cannot be reached right now; try again later. Local accounts can still sign in.',
   },
   password: {
     title: 'Change password',

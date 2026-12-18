@@ -40,6 +40,7 @@ type Config struct {
 	Agent       AgentConfig     `yaml:"agent"`
 	Log         LogConfig       `yaml:"log"`
 	Assistant   AssistantConfig `yaml:"assistant"`
+	LDAP        LDAPConfig      `yaml:"ldap"`
 	// Timezone is used to align predicted schedules; it must match the
 	// agents' timezone. An IANA name or "Local".
 	Timezone string `yaml:"timezone"`
@@ -120,6 +121,61 @@ type AssistantConfig struct {
 	APIKeySource string `yaml:"-"`
 }
 
+// LDAPConfig configures signing in with Windows AD accounts.
+type LDAPConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Host    string `yaml:"host"`
+	// Port 0 uses 389 for start_tls and plain, 636 for simple_tls.
+	Port int `yaml:"port"`
+	// Encryption is start_tls, simple_tls or plain.
+	Encryption         string `yaml:"encryption"`
+	VerifyCertificates bool   `yaml:"verify_certificates"`
+	// CACertFile verifies the domain controller with an internal CA;
+	// optional.
+	CACertFile string `yaml:"ca_cert_file"`
+	BindDN     string `yaml:"bind_dn"`
+	// BindPasswordFile holds the service account password; EnvLDAPBindPassword
+	// overrides it.
+	BindPasswordFile string       `yaml:"bind_password_file"`
+	BaseDN           string       `yaml:"base_dn"`
+	UIDAttribute     string       `yaml:"uid_attribute"`
+	ExtraFilter      string       `yaml:"extra_filter"`
+	Timeout          api.Duration `yaml:"timeout"`
+
+	// BindPassword is read by ReadBindPassword.
+	BindPassword string `yaml:"-"`
+}
+
+// EnvLDAPBindPassword overrides ldap.bind_password_file.
+const EnvLDAPBindPassword = "BACKUP_LDAP_BIND_PASSWORD"
+
+// ReadBindPassword loads the service account password of an enabled
+// directory from EnvLDAPBindPassword or BindPasswordFile; it must not be
+// empty.
+func (l *LDAPConfig) ReadBindPassword() error {
+	l.BindPassword = ""
+	if !l.Enabled {
+		return nil
+	}
+	if pw := os.Getenv(EnvLDAPBindPassword); pw != "" {
+		l.BindPassword = pw
+		return nil
+	}
+	if l.BindPasswordFile == "" {
+		return fmt.Errorf("ldap: set bind_password_file or %s", EnvLDAPBindPassword)
+	}
+	b, err := os.ReadFile(l.BindPasswordFile)
+	if err != nil {
+		return fmt.Errorf("ldap: read bind password: %w", err)
+	}
+	// Keep inner spaces; drop the trailing newline of the file.
+	l.BindPassword = strings.TrimRight(string(b), "\r\n")
+	if l.BindPassword == "" {
+		return fmt.Errorf("ldap: %s is empty", l.BindPasswordFile)
+	}
+	return nil
+}
+
 // EnvOpenAIKey overrides assistant.api_key_file.
 const EnvOpenAIKey = "BACKUP_OPENAI_API_KEY"
 
@@ -175,6 +231,12 @@ func Default() Config {
 			Models:        []string{"gpt-6.1-sol"},
 			Timeout:       api.Duration(3 * time.Minute),
 			MaxToolRounds: 8,
+		},
+		LDAP: LDAPConfig{
+			Encryption:         "start_tls",
+			VerifyCertificates: true,
+			UIDAttribute:       "sAMAccountName",
+			Timeout:            api.Duration(10 * time.Second),
 		},
 		Timezone: "Local",
 	}
@@ -288,6 +350,27 @@ func (c *Config) validate() error {
 		}
 		if a.MaxToolRounds < 1 || a.MaxToolRounds > 20 {
 			add("assistant.max_tool_rounds %d: must be in [1, 20]", a.MaxToolRounds)
+		}
+	}
+	if l := &c.LDAP; l.Enabled {
+		if l.Host == "" || l.BindDN == "" || l.BaseDN == "" {
+			add("ldap: host, bind_dn and base_dn are required")
+		}
+		if l.Port < 0 || l.Port > 65535 {
+			add("ldap.port %d: out of range", l.Port)
+		}
+		switch l.Encryption {
+		case "start_tls", "simple_tls", "plain":
+		default:
+			add("ldap.encryption %q: must be start_tls, simple_tls or plain", l.Encryption)
+		}
+		for name, path := range map[string]string{"ldap.ca_cert_file": l.CACertFile, "ldap.bind_password_file": l.BindPasswordFile} {
+			if path != "" && !filepath.IsAbs(path) {
+				add("%s %q: must be an absolute path", name, path)
+			}
+		}
+		if l.Timeout.Std() < time.Second || l.Timeout.Std() > time.Minute {
+			add("ldap.timeout %s: must be in [1s, 1m]", l.Timeout)
 		}
 	}
 	loc, err := time.LoadLocation(c.Timezone)
