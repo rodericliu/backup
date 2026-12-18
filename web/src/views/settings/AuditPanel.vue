@@ -18,6 +18,8 @@ const actions = [
   'user_disable',
   'user_enable',
   'user_reset_password',
+  'api_token_create',
+  'api_token_delete',
   'register_token_create',
   'register_token_delete',
   'host_register',
@@ -36,7 +38,7 @@ const actions = [
   'assistant_key_delete',
 ]
 const actionText = keyed('audit.actions')
-const targets = ['user', 'host', 'project', 'job', 'register_token', 'setting']
+const targets = ['user', 'host', 'project', 'job', 'register_token', 'api_token', 'setting']
 const targetText = keyed('audit.targets')
 
 const filter = reactive({ username: '', action: '', target_type: '', range: null as [Date, Date] | null })

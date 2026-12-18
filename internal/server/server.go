@@ -123,6 +123,10 @@ func (s *Server) routes() {
 
 	s.adminAPI("GET /audit-logs", s.listAuditLogs)
 
+	s.webAPI("GET /api-tokens", s.listAPITokens)
+	s.webAPI("POST /api-tokens", s.createAPIToken)
+	s.webAPI("DELETE /api-tokens/{id}", s.deleteAPIToken)
+
 	s.webAPI("GET /hosts", s.listHosts)
 	s.webAPI("GET /hosts/{id}", s.getHost)
 	s.adminAPI("PATCH /hosts/{id}", s.updateHost)
