@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
@@ -27,14 +28,15 @@ type fakeModel struct {
 }
 
 func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Keep the input as sent: decoding it into maps and encoding it again
+	// would shuffle the keys the tests look for.
 	var req struct {
-		Input []any `json:"input"`
+		Input jsontext.Value `json:"input"`
 	}
 	b, _ := io.ReadAll(r.Body)
 	json.Unmarshal(b, &req)
-	in, _ := json.Marshal(req.Input)
 	f.mu.Lock()
-	f.inputs = append(f.inputs, string(in))
+	f.inputs = append(f.inputs, string(req.Input))
 	var events []string
 	if len(f.rounds) > 0 {
 		events, f.rounds = f.rounds[0], f.rounds[1:]
