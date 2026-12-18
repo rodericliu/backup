@@ -37,7 +37,7 @@ func TestAdminRoutes(t *testing.T) {
 	_, user := e.addUser(admin, "reader", store.UserRoleUser)
 
 	// Every route that changes the platform or exposes users, audit logs,
-	// registration tokens or the assistant key.
+	// registration tokens, the assistant key or the WeCom webhook.
 	routes := []string{
 		"GET /users",
 		"POST /users",
@@ -65,6 +65,11 @@ func TestAdminRoutes(t *testing.T) {
 		"PUT /settings/assistant",
 		"DELETE /settings/assistant",
 		"POST /settings/assistant/test",
+		"GET /settings/wecom",
+		"PUT /settings/wecom",
+		"DELETE /settings/wecom",
+		"POST /settings/wecom/test",
+		"POST /settings/wecom/report",
 	}
 	if got, want := slices.Sorted(slices.Values(e.srv.adminRoutes)), slices.Sorted(slices.Values(routes)); !slices.Equal(got, want) {
 		t.Errorf("admin routes = %q\nwant %q", got, want)

@@ -70,6 +70,11 @@ type Server struct {
 	// aiBusy holds the sessions generating an answer.
 	aiBusy  sync.Map
 	aiSlots chan struct{}
+
+	// wecomMu serializes the WeCom task and changes of its settings, which
+	// both write its state.
+	wecomMu   sync.Mutex
+	wecomHTTP *http.Client
 }
 
 type task struct {
@@ -98,7 +103,8 @@ func New(opts Options) *Server {
 		web:    http.NewServeMux(),
 		agent:  http.NewServeMux(),
 
-		aiSlots: make(chan struct{}, maxConcurrentAnswers),
+		aiSlots:   make(chan struct{}, maxConcurrentAnswers),
+		wecomHTTP: &http.Client{},
 	}
 	s.routes()
 	s.web.Handle("GET /", s.uiHandler(opts.UI))
@@ -165,6 +171,11 @@ func (s *Server) routes() {
 	s.adminAPI("PUT /settings/assistant", s.putAssistantKey)
 	s.adminAPI("DELETE /settings/assistant", s.deleteAssistantKey)
 	s.adminAPI("POST /settings/assistant/test", s.testAssistantKey)
+	s.adminAPI("GET /settings/wecom", s.getWecom)
+	s.adminAPI("PUT /settings/wecom", s.putWecom)
+	s.adminAPI("DELETE /settings/wecom", s.deleteWecom)
+	s.adminAPI("POST /settings/wecom/test", s.testWecom)
+	s.adminAPI("POST /settings/wecom/report", s.sendWecomReport)
 	s.webAPI("GET /assistant/sessions", s.listAssistantSessions)
 	s.webAPI("POST /assistant/sessions", s.createAssistantSession)
 	s.webAPI("GET /assistant/sessions/{id}", s.getAssistantSession)
@@ -189,6 +200,7 @@ func (s *Server) routes() {
 		task{"delete expired sessions", s.deleteExpiredSessions},
 		task{"expire commands", s.expireCommands},
 		task{"purge deleted projects", s.purgeDeleted},
+		task{"WeCom daily report", s.notifyWecom},
 	)
 }
 

@@ -7,7 +7,7 @@ import { t } from './i18n'
 import { loadZone } from './timezone'
 
 // adminSettingsTabs are the settings tabs only administrators see.
-export const adminSettingsTabs = ['users', 'audit', 'assistant']
+export const adminSettingsTabs = ['users', 'audit', 'assistant', 'wecom']
 
 // denied returns where to send a user who may not open route, or null.
 // meta.admin marks administrator pages and meta.adminTabs administrator

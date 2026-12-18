@@ -381,6 +381,28 @@ export interface KeyTestResult {
   latency_ms: number
 }
 
+// WecomSettings never contains the webhook URL itself.
+export interface WecomSettings {
+  configured: boolean
+  hint?: string
+  web_url: string
+  report: boolean
+  report_time: string
+  updated_at?: string
+  updated_by?: string
+  error?: string
+  timezone: string
+  next_report?: string
+  last_report_at?: string
+  last_error?: string
+  last_error_at?: string
+}
+
+export interface WecomResult {
+  ok: boolean
+  error?: string
+}
+
 export interface AssistantSession {
   id: number
   title: string

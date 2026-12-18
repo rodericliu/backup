@@ -610,6 +610,7 @@ podman rm -f backup-server
 ## 注意事项
 
 - **Web 用户 IP：** server 收到的 Web 请求都来自 pod 内的 nginx，必须在 `server.yaml` 中设置 `trusted_proxies: [127.0.0.1]`（见第 5 步），审计日志、会话和按 IP 的登录失败限制才会使用用户真实 IP。漏配时所有 Web 用户 IP 都是 `127.0.0.1`，按 IP 的登录限制会把所有人视为同一来源：任何人在 15 分钟内累计输错 5 次，所有人都会暂时无法登录。如果 nginx 前面还有负载均衡，把它的地址也加入 `trusted_proxies`。Agent 直接连接 server，记录的始终是真实 IP。
-- **时区：** `timezone` 必须与 agent 主机一致，否则 Web 页面上的计划时间预测会出现偏差。Web 页面上的所有时间都按这个时区显示，与浏览器所在时区无关。
+- **时区：** `timezone` 必须与 agent 主机一致，否则 Web 页面上的计划时间预测会出现偏差。Web 页面上的所有时间都按这个时区显示，与浏览器所在时区无关。企业微信日报的发送时间也按这个时区计算。
+- **企业微信：** 日报在 Web 的“设置 → 企业微信”中配置，“平台地址”填 `https://bup.ideawisegroup.com`。backup-server 容器需要能访问 `https://qyapi.weixin.qq.com`；需要走代理时，在 `backup-server.env` 中加入 `HTTPS_PROXY=http://代理地址:端口`，然后删除并重新创建 backup-server 容器。
 - **PostgreSQL 版本：** 本文使用与 CI 相同的 `postgres:17`。如果改用 18，需要把数据目录挂载点改为 `/var/lib/postgresql`。
 - **请求大小：** nginx 的 `client_max_body_size` 为 `1m`，与 server 的 JSON 请求大小上限一致。

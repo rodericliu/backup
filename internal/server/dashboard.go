@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
@@ -166,6 +167,45 @@ type Dashboard struct {
 	RecentFailures []store.Job     `json:"recent_failures"`
 }
 
+// projectHealth returns the backup state of all projects; names maps host
+// IDs to names.
+func (s *Server) projectHealth(ctx context.Context, names map[int64]string, now time.Time) ([]ProjectHealth, error) {
+	projects, err := s.store.Projects(ctx, store.ProjectFilter{})
+	if err != nil {
+		return nil, err
+	}
+	last, err := s.store.LastSuccesses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type key struct {
+		id  int64
+		typ api.JobType
+	}
+	lastAt := make(map[key]time.Time, len(last))
+	for _, l := range last {
+		lastAt[key{l.ProjectID, l.Type}] = l.At
+	}
+	out := make([]ProjectHealth, 0, len(projects))
+	for _, p := range projects {
+		h := ProjectHealth{
+			ID: p.ID, Name: p.Name, HostID: p.HostID, HostName: names[p.HostID], Enabled: p.Enabled(),
+			LastFull: lastAt[key{p.ID, api.JobFull}], LastIncr: lastAt[key{p.ID, api.JobIncr}],
+		}
+		newest := h.LastFull
+		if h.LastIncr.After(newest) {
+			newest = h.LastIncr
+		}
+		window := 2 * p.FullInterval.Std()
+		if newest.IsZero() {
+			newest = p.CreatedAt // new projects get two periods for their first backup
+		}
+		h.Stale = p.Enabled() && now.Sub(newest) > window
+		out = append(out, h)
+	}
+	return out, nil
+}
+
 // recentFailures bounds the failures shown on the dashboard (PRD D-6).
 const recentFailures = 10
 
@@ -203,39 +243,9 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 	}
 	d.Today = *stats
 
-	projects, err := s.store.Projects(ctx, store.ProjectFilter{})
-	if err != nil {
+	if d.Projects, err = s.projectHealth(ctx, names, now); err != nil {
 		return err
 	}
-	last, err := s.store.LastSuccesses(ctx)
-	if err != nil {
-		return err
-	}
-	type key struct {
-		id  int64
-		typ api.JobType
-	}
-	lastAt := make(map[key]time.Time, len(last))
-	for _, l := range last {
-		lastAt[key{l.ProjectID, l.Type}] = l.At
-	}
-	for _, p := range projects {
-		h := ProjectHealth{
-			ID: p.ID, Name: p.Name, HostID: p.HostID, HostName: names[p.HostID], Enabled: p.Enabled(),
-			LastFull: lastAt[key{p.ID, api.JobFull}], LastIncr: lastAt[key{p.ID, api.JobIncr}],
-		}
-		newest := h.LastFull
-		if h.LastIncr.After(newest) {
-			newest = h.LastIncr
-		}
-		window := 2 * p.FullInterval.Std()
-		if newest.IsZero() {
-			newest = p.CreatedAt // new projects get two periods for their first backup
-		}
-		h.Stale = p.Enabled() && now.Sub(newest) > window
-		d.Projects = append(d.Projects, h)
-	}
-
 	d.RecentFailures, _, err = s.store.Jobs(ctx, store.JobFilter{
 		Statuses: []api.JobStatus{api.StatusFailed},
 		From:     now.Add(-7 * 24 * time.Hour),

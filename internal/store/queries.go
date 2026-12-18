@@ -18,7 +18,10 @@ type JobFilter struct {
 	Type      api.JobType
 	Statuses  []api.JobStatus
 	From, To  time.Time // scheduled_at in [From, To)
-	Page      Page
+	// FinishedFrom and FinishedTo select finished_at in [FinishedFrom,
+	// FinishedTo).
+	FinishedFrom, FinishedTo time.Time
+	Page                     Page
 }
 
 func (f *JobFilter) where() *where {
@@ -47,6 +50,12 @@ func (f *JobFilter) where() *where {
 	}
 	if !f.To.IsZero() {
 		w.add("scheduled_at < ?", f.To)
+	}
+	if !f.FinishedFrom.IsZero() {
+		w.add("finished_at >= ?", f.FinishedFrom)
+	}
+	if !f.FinishedTo.IsZero() {
+		w.add("finished_at < ?", f.FinishedTo)
 	}
 	return w
 }
