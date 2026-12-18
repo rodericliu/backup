@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -35,6 +36,7 @@ type ctxKey int
 const (
 	userKey ctxKey = iota
 	sessionKey
+	clientIPKey
 )
 
 // currentUser returns the authenticated user of a request.
@@ -127,12 +129,51 @@ func (l *loginLimiter) recent(key string, now time.Time) []time.Time {
 	return ts
 }
 
+// clientIP returns the IP set by forwardedFor, or else the peer address.
 func clientIP(r *http.Request) string {
+	if ip, ok := r.Context().Value(clientIPKey).(string); ok {
+		return ip
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// forwardedFor takes the client IP of requests from trusted proxies from
+// X-Forwarded-For: the rightmost address that is not a trusted proxy, since
+// the entries to its left may be forged by the client.
+func (s *Server) forwardedFor(next http.Handler) http.Handler {
+	if len(s.cfg.Proxies) == 0 {
+		return next
+	}
+	trusted := func(a netip.Addr) bool {
+		a = a.Unmap()
+		for _, p := range s.cfg.Proxies {
+			if p.Contains(a) {
+				return true
+			}
+		}
+		return false
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !trusted(peer.Addr()) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ip := peer.Addr()
+		hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		for i := len(hops) - 1; i >= 0 && trusted(ip); i-- {
+			a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+			if err != nil {
+				break
+			}
+			ip = a.Unmap().WithZone("")
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientIPKey, ip.String())))
+	})
 }
 
 type loginRequest struct {

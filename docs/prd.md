@@ -464,6 +464,7 @@
 ```yaml
 listen: "0.0.0.0:8443"          # Web UI + 管理 API
 agent_listen: "0.0.0.0:9443"    # Agent API，可单独开放给备份服务器；留空则复用 listen
+trusted_proxies: []             # listen 前的反向代理（IP 或 CIDR），其请求的客户端 IP 取自 X-Forwarded-For
 tls:
   cert: /etc/backup-server/tls/server.crt
   key:  /etc/backup-server/tls/server.key

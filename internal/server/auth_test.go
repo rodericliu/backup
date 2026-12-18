@@ -2,10 +2,12 @@ package server
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rodericliu/backup/internal/server/config"
 	"github.com/rodericliu/backup/internal/store"
 )
 
@@ -130,6 +132,54 @@ func TestLoginRateLimit(t *testing.T) {
 	e.clock.Add(loginWindow)
 	if code := do(t, c, "POST", e.api("/auth/login"), loginRequest{"admin", "admin-password-1"}, nil); code != http.StatusOK {
 		t.Errorf("login after the window = %d", code)
+	}
+}
+
+func TestForwardedFor(t *testing.T) {
+	cfg, err := config.Parse([]byte(`{timezone: UTC, trusted_proxies: [127.0.0.1, "10.0.0.0/8", "::1"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{cfg: cfg}
+	var got string
+	h := s.forwardedFor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = clientIP(r) }))
+	for _, tc := range []struct {
+		remote string
+		xff    []string
+		want   string
+	}{
+		{"127.0.0.1:5000", nil, "127.0.0.1"},
+		{"127.0.0.1:5000", []string{"203.0.113.7"}, "203.0.113.7"},
+		{"[::1]:5000", []string{"2001:db8::7"}, "2001:db8::7"},
+		{"127.0.0.1:5000", []string{"::ffff:203.0.113.7"}, "203.0.113.7"},
+		// Entries left of the first untrusted address may be forged.
+		{"127.0.0.1:5000", []string{"198.51.100.1, 203.0.113.7"}, "203.0.113.7"},
+		{"127.0.0.1:5000", []string{"198.51.100.1", "203.0.113.7, 10.1.2.3"}, "203.0.113.7"},
+		{"127.0.0.1:5000", []string{"10.9.9.9, 10.1.2.3"}, "10.9.9.9"},
+		{"127.0.0.1:5000", []string{"203.0.113.7, garbage"}, "127.0.0.1"},
+		// Untrusted peers cannot set their IP.
+		{"192.0.2.9:5000", []string{"203.0.113.7"}, "192.0.2.9"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = tc.remote
+		for _, v := range tc.xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if got != tc.want {
+			t.Errorf("%s %q: client IP = %s, want %s", tc.remote, tc.xff, got, tc.want)
+		}
+	}
+
+	// Without trusted proxies the header is ignored.
+	s.cfg = &config.Config{}
+	h = s.forwardedFor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = clientIP(r) }))
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "127.0.0.1:5000"
+	r.Header.Set("X-Forwarded-For", "203.0.113.7")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if got != "127.0.0.1" {
+		t.Errorf("no trusted proxies: client IP = %s", got)
 	}
 }
 

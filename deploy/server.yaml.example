@@ -2,6 +2,8 @@
 
 listen: "0.0.0.0:8443"          # Web UI + management API
 agent_listen: "0.0.0.0:9443"    # Agent API, open only to the backup servers; empty shares listen
+trusted_proxies: []             # reverse proxies (IPs/CIDRs) in front of listen, e.g. [127.0.0.1] for a local nginx;
+                                # the web client IP is then read from X-Forwarded-For. Never list addresses of untrusted clients
 
 tls:                            # backup-server cert init / cert issue -host <name/IP>...
   cert: /etc/backup-server/tls/server.crt

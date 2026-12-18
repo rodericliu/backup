@@ -156,7 +156,7 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 				lvl = slog.LevelWarn
 			}
 			s.log.Log(r.Context(), lvl, "http", "method", r.Method, "path", r.URL.Path, "status", status,
-				"duration", time.Since(start), "remote", r.RemoteAddr)
+				"duration", time.Since(start), "remote", clientIP(r))
 		}()
 		next.ServeHTTP(sw, r)
 	})
