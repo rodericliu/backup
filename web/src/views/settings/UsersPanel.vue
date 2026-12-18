@@ -5,10 +5,11 @@ import { Plus } from '@element-plus/icons-vue'
 import { api, errorMessage } from '@/api'
 import { user as me } from '@/auth'
 import { ago, datetime } from '@/format'
-import type { User } from '@/types'
+import type { Role, User } from '@/types'
 import { t } from '@/i18n'
 
-// User management (PRD U-4). All users are administrators.
+// User management (PRD U-4). Administrators manage the platform, users only
+// read. Directory (Windows AD) users have their password managed there.
 const users = ref<User[]>([])
 const loading = ref(false)
 
@@ -30,7 +31,7 @@ const passwordRules = computed(() => [
 ])
 
 const createDialog = ref(false)
-const createForm = reactive({ username: '', password: '' })
+const createForm = reactive<{ username: string; password: string; role: Role }>({ username: '', password: '', role: 'user' })
 const createRef = ref<FormInstance>()
 const createRules = computed<FormRules>(() => ({
   username: [
@@ -42,6 +43,7 @@ const createRules = computed<FormRules>(() => ({
 function openCreate() {
   createForm.username = ''
   createForm.password = ''
+  createForm.role = 'user'
   createDialog.value = true
 }
 async function create() {
@@ -71,6 +73,25 @@ async function setDisabled(u: User, disabled: boolean) {
   }
 }
 
+async function setRole(u: User, role: Role) {
+  if (role === u.role) return
+  try {
+    await ElMessageBox.confirm(
+      t(role === 'admin' ? 'users.promoteConfirm' : 'users.demoteConfirm', { name: u.username }),
+      t('users.roleTitle'),
+      { type: 'warning', confirmButtonText: t('users.changeRole') },
+    )
+  } catch {
+    return
+  }
+  try {
+    Object.assign(u, await api.patch<User>(`/users/${u.id}`, { role }))
+    ElMessage.success(t('users.roleChanged'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
+}
+
 const resetting = ref<User | null>(null)
 const resetForm = reactive({ password: '' })
 const resetRef = ref<FormInstance>()
@@ -94,13 +115,40 @@ function openReset(u: User) {
   <div class="bk-panel">
     <div class="toolbar">
       <el-button type="primary" :icon="Plus" @click="openCreate">{{ $t('users.add') }}</el-button>
-      <span class="muted">{{ $t('users.allAdmins') }}</span>
+      <span class="muted">{{ $t('users.rolesHint') }}</span>
     </div>
     <el-table v-loading="loading" :data="users">
       <el-table-column :label="$t('login.username')" min-width="140">
         <template #default="{ row }">
           <b>{{ row.username }}</b>
           <el-tag v-if="row.id === me?.id" size="small" class="ml">{{ $t('users.me') }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('users.displayName')" min-width="160">
+        <template #default="{ row }">
+          <div>{{ row.display_name || '-' }}</div>
+          <div v-if="row.email" class="muted">{{ row.email }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('users.source')" width="110">
+        <template #default="{ row }">
+          <el-tooltip :content="row.ldap_dn" :disabled="!row.ldap_dn">
+            <el-tag :type="row.source === 'ldap' ? 'primary' : 'info'" size="small" effect="plain">{{ $t(`users.sources.${row.source}`) }}</el-tag>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('users.role')" width="140">
+        <template #default="{ row }">
+          <el-select
+            :model-value="row.role"
+            size="small"
+            :disabled="row.id === me?.id"
+            :aria-label="$t('users.role')"
+            @change="(v: Role) => setRole(row, v)"
+          >
+            <el-option value="admin" :label="$t('users.roles.admin')" />
+            <el-option value="user" :label="$t('users.roles.user')" />
+          </el-select>
         </template>
       </el-table-column>
       <el-table-column :label="$t('job.status')" width="200">
@@ -117,7 +165,7 @@ function openReset(u: User) {
       <el-table-column :label="$t('hosts.createdAt')" min-width="160"><template #default="{ row }">{{ datetime(row.created_at) }}</template></el-table-column>
       <el-table-column :label="$t('projects.actions')" width="220">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openReset(row)">{{ $t('users.resetPassword') }}</el-button>
+          <el-button v-if="row.source === 'local'" link type="primary" @click="openReset(row)">{{ $t('users.resetPassword') }}</el-button>
           <el-button v-if="!row.disabled" link type="danger" :disabled="row.id === me?.id" @click="setDisabled(row, true)">{{ $t('users.disable') }}</el-button>
           <el-button v-else link type="success" @click="setDisabled(row, false)">{{ $t('users.enable') }}</el-button>
         </template>
@@ -129,6 +177,12 @@ function openReset(u: User) {
         <el-form-item :label="$t('login.username')" prop="username"><el-input v-model="createForm.username" autocomplete="off" /></el-form-item>
         <el-form-item :label="$t('users.initialPassword')" prop="password">
           <el-input v-model="createForm.password" type="password" show-password autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item :label="$t('users.role')" prop="role">
+          <el-radio-group v-model="createForm.role">
+            <el-radio value="user">{{ $t('users.roles.user') }}</el-radio>
+            <el-radio value="admin">{{ $t('users.roles.admin') }}</el-radio>
+          </el-radio-group>
         </el-form-item>
       </el-form>
       <template #footer>

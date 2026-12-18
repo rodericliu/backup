@@ -51,6 +51,8 @@ type Server struct {
 
 	web   *http.ServeMux
 	agent *http.ServeMux
+	// adminRoutes are the web API patterns registered with adminAPI.
+	adminRoutes []string
 	// tasks run every minute in the background.
 	tasks   []task
 	limiter loginLimiter
@@ -109,36 +111,36 @@ func (s *Server) routes() {
 	s.webAPI("POST /auth/password", s.changePassword)
 	s.webAPI("GET /info", s.info)
 
-	s.webAPI("GET /users", s.listUsers)
-	s.webAPI("POST /users", s.createUser)
-	s.webAPI("PATCH /users/{id}", s.updateUser)
-	s.webAPI("POST /users/{id}/password", s.resetPassword)
+	s.adminAPI("GET /users", s.listUsers)
+	s.adminAPI("POST /users", s.createUser)
+	s.adminAPI("PATCH /users/{id}", s.updateUser)
+	s.adminAPI("POST /users/{id}/password", s.resetPassword)
 
-	s.webAPI("GET /audit-logs", s.listAuditLogs)
+	s.adminAPI("GET /audit-logs", s.listAuditLogs)
 
 	s.webAPI("GET /hosts", s.listHosts)
 	s.webAPI("GET /hosts/{id}", s.getHost)
-	s.webAPI("PATCH /hosts/{id}", s.updateHost)
+	s.adminAPI("PATCH /hosts/{id}", s.updateHost)
 	s.webAPI("GET /hosts/{id}/containers", s.hostContainers)
-	s.webAPI("POST /hosts/{id}/revoke", s.revokeHost)
-	s.webAPI("GET /register-tokens", s.listRegisterTokens)
-	s.webAPI("POST /register-tokens", s.createRegisterToken)
-	s.webAPI("DELETE /register-tokens/{id}", s.deleteRegisterToken)
+	s.adminAPI("POST /hosts/{id}/revoke", s.revokeHost)
+	s.adminAPI("GET /register-tokens", s.listRegisterTokens)
+	s.adminAPI("POST /register-tokens", s.createRegisterToken)
+	s.adminAPI("DELETE /register-tokens/{id}", s.deleteRegisterToken)
 
-	s.webAPI("GET /project-templates", s.projectTemplates)
+	s.adminAPI("GET /project-templates", s.projectTemplates)
 	s.webAPI("GET /projects", s.listProjects)
-	s.webAPI("POST /projects", s.createProject)
-	s.webAPI("POST /projects/recommend-offset", s.recommendOffset)
+	s.adminAPI("POST /projects", s.createProject)
+	s.adminAPI("POST /projects/recommend-offset", s.recommendOffset)
 	s.webAPI("GET /projects/{id}", s.getProject)
-	s.webAPI("PUT /projects/{id}", s.updateProject)
-	s.webAPI("PATCH /projects/{id}", s.patchProject)
-	s.webAPI("DELETE /projects/{id}", s.deleteProject)
-	s.webAPI("POST /projects/{id}/run", s.runProject)
-	s.webAPI("POST /projects/test-connection", s.testConnection)
-	s.webAPI("POST /hosts/{id}/rescan", s.rescanHost)
-	s.webAPI("POST /jobs/{id}/cancel", s.cancelJob)
-	s.webAPI("POST /jobs/{id}/log/request", s.requestJobLog)
-	s.webAPI("GET /commands/{id}", s.getCommand)
+	s.adminAPI("PUT /projects/{id}", s.updateProject)
+	s.adminAPI("PATCH /projects/{id}", s.patchProject)
+	s.adminAPI("DELETE /projects/{id}", s.deleteProject)
+	s.adminAPI("POST /projects/{id}/run", s.runProject)
+	s.adminAPI("POST /projects/test-connection", s.testConnection)
+	s.adminAPI("POST /hosts/{id}/rescan", s.rescanHost)
+	s.adminAPI("POST /jobs/{id}/cancel", s.cancelJob)
+	s.adminAPI("POST /jobs/{id}/log/request", s.requestJobLog)
+	s.adminAPI("GET /commands/{id}", s.getCommand)
 
 	s.webAPI("GET /jobs", s.listJobs)
 	s.webAPI("GET /jobs/{id}", s.getJob)
@@ -150,10 +152,10 @@ func (s *Server) routes() {
 	s.webAPI("GET /events/stream", s.eventStream)
 
 	s.webAPI("GET /assistant/config", s.assistantInfo)
-	s.webAPI("GET /settings/assistant", s.getAssistantSettings)
-	s.webAPI("PUT /settings/assistant", s.putAssistantKey)
-	s.webAPI("DELETE /settings/assistant", s.deleteAssistantKey)
-	s.webAPI("POST /settings/assistant/test", s.testAssistantKey)
+	s.adminAPI("GET /settings/assistant", s.getAssistantSettings)
+	s.adminAPI("PUT /settings/assistant", s.putAssistantKey)
+	s.adminAPI("DELETE /settings/assistant", s.deleteAssistantKey)
+	s.adminAPI("POST /settings/assistant/test", s.testAssistantKey)
 	s.webAPI("GET /assistant/sessions", s.listAssistantSessions)
 	s.webAPI("POST /assistant/sessions", s.createAssistantSession)
 	s.webAPI("GET /assistant/sessions/{id}", s.getAssistantSession)
@@ -182,6 +184,13 @@ func (s *Server) routes() {
 func (s *Server) webAPI(pattern string, h handlerFunc) {
 	method, path, _ := strings.Cut(pattern, " ")
 	s.web.Handle(method+" "+WebAPIPrefix+path, sameOrigin(s.requireUser(s.handle(h))))
+}
+
+// adminAPI registers a web API route that only administrators may use;
+// other users get 403 FORBIDDEN (PRD U-4).
+func (s *Server) adminAPI(pattern string, h handlerFunc) {
+	s.adminRoutes = append(s.adminRoutes, pattern)
+	s.webAPI(pattern, requireAdmin(h))
 }
 
 // agentAPI registers an agent API route relative to AgentAPIPrefix.

@@ -53,7 +53,7 @@
 - 一键自动恢复（本期仅提供恢复命令指引和人工恢复验证流程）。
 - 逻辑备份（mysqldump 全量导出）。
 - 管理 MySQL 从库本身（建库、复制搭建、参数变更）。
-- 多租户、细粒度 RBAC（本期只有管理员角色）。
+- 多租户、细粒度 RBAC（本期只有管理员和只读的普通用户两种角色，见 U-4）。
 
 ---
 
@@ -81,6 +81,7 @@
 | DBA / 运维管理员 | 排查失败任务：查看失败原因与日志 |
 | DBA / 运维管理员 | 恢复时查找某时间点可用的备份链、主库位点和恢复命令 |
 | DBA / 运维管理员 | 每天在企业微信查看备份日报 |
+| 开发、值班等普通用户 | 只读查看备份状态、任务历史和恢复指引 |
 
 ---
 
@@ -342,8 +343,8 @@
 | U-1 | 账号密码登录，密码 bcrypt 存储，session cookie（HttpOnly、Secure、SameSite=Strict） | P0 |
 | U-2 | 首次启动无用户时自动创建管理员，初始密码打印到日志，首次登录强制修改 | P0 |
 | U-3 | 登录失败次数限制（如 5 次 / 15 分钟） | P1 |
-| U-4 | 用户管理：新增、禁用、重置密码（所有用户均为管理员） | P1 |
-| U-5 | 审计日志：记录登录、主机注册和吊销、项目增删改、手动触发、取消、删除备份等操作 | P0 |
+| U-4 | 用户管理：新增（可选角色，默认普通用户）、禁用、重置密码（只限本地账号）、切换角色。角色分为管理员和普通用户：普通用户只读，可以查看仪表盘、主机、项目、排班、任务、链和恢复指引，使用 AI 助手（只能看自己的会话）、修改自己的密码；立即执行、取消任务、让 agent 上传日志、项目和主机的管理操作、注册 token、用户管理、审计日志和 AI API key 设置只限管理员。不能降级或禁用自己，至少保留一个启用状态的管理员；修改角色立即生效 | P1 |
+| U-5 | 审计日志：记录登录、主机注册和吊销、项目增删改、手动触发、取消、删除备份、用户管理和角色变更等操作 | P0 |
 | U-6 | MySQL 凭据使用 AES-256-GCM 加密存储，密钥来自 server 本地密钥文件 | P0 |
 | U-7 | server ↔ agent 全程 HTTPS，使用自签 CA；agent 通过 `server_ca` 校验 server 证书 | P0 |
 | U-9 | backup-server 提供证书生成命令：`backup-server cert init` 生成自签 CA，`backup-server cert issue --host <域名/IP>...` 签发 server 证书（含 SAN），CA 证书分发给各 agent | P0 |
@@ -365,7 +366,7 @@
 
 | 表 | 主要字段 |
 |---|---|
-| `users` | id、username、password_hash、must_change_password、disabled、last_login_at、created_at |
+| `users` | id、username、password_hash（域账号为空）、role(admin/user)、source(local/ldap)、display_name、email、ldap_dn、must_change_password、disabled、last_login_at、created_at |
 | `sessions` | id、user_id、expires_at、ip、user_agent |
 | `register_tokens` | id、token_hash、expires_at、used_at、created_by |
 | `hosts` | id、name、hostname、ip、token_hash、agent_version、status、last_heartbeat_at、backup_root、metrics(jsonb：磁盘、bitmap)、containers(jsonb)、revoked_at、created_at |
@@ -410,8 +411,8 @@
 | `/dashboard` | 仪表盘汇总 |
 | `/events/stream` | SSE 实时进度 |
 | `/settings` | 全局设置（含企业微信） |
-| `/audit-logs` | 审计查询 |
-| `/users` | 用户管理 |
+| `/audit-logs` | 审计查询（只限管理员） |
+| `/users` | 用户管理（只限管理员） |
 
 ---
 

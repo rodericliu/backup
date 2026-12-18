@@ -2,31 +2,65 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// User is a web user. All users are administrators (PRD U-4).
+// User roles (PRD U-4): administrators manage the platform, users only read.
+const (
+	UserRoleAdmin = "admin"
+	UserRoleUser  = "user"
+)
+
+// User sources: local users sign in with a password stored here, directory
+// users against Windows AD and have no password hash.
+const (
+	SourceLocal = "local"
+	SourceLDAP  = "ldap"
+)
+
+// ValidRole reports whether role is a known role.
+func ValidRole(role string) bool { return role == UserRoleAdmin || role == UserRoleUser }
+
+// ErrLastAdmin is returned when a change would leave no enabled administrator.
+var ErrLastAdmin = errors.New("no enabled administrator would remain")
+
+// User is a web user.
 type User struct {
 	ID                 int64     `json:"id"`
 	Username           string    `json:"username"`
 	PasswordHash       string    `json:"-"`
+	Role               string    `json:"role"`
+	Source             string    `json:"source"`
+	DisplayName        string    `json:"display_name"`
+	Email              string    `json:"email"`
+	LDAPDN             string    `json:"ldap_dn,omitzero"`
 	MustChangePassword bool      `json:"must_change_password"`
 	Disabled           bool      `json:"disabled"`
 	LastLoginAt        time.Time `json:"last_login_at,omitzero"`
 	CreatedAt          time.Time `json:"created_at"`
 }
 
-const userColumns = "id, username, password_hash, must_change_password, disabled, last_login_at, created_at"
+// IsAdmin reports whether the user is an administrator.
+func (u *User) IsAdmin() bool { return u.Role == UserRoleAdmin }
+
+const userColumns = `id, username, password_hash, role, source, display_name, email, ldap_dn,
+	must_change_password, disabled, last_login_at, created_at`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var (
 		u    User
+		hash *string
 		last *time.Time
 	)
-	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.MustChangePassword, &u.Disabled, &last, &u.CreatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &hash, &u.Role, &u.Source, &u.DisplayName, &u.Email, &u.LDAPDN,
+		&u.MustChangePassword, &u.Disabled, &last, &u.CreatedAt); err != nil {
 		return nil, err
+	}
+	if hash != nil {
+		u.PasswordHash = *hash
 	}
 	u.LastLoginAt = timeOf(last)
 	u.CreatedAt = u.CreatedAt.UTC()
@@ -40,12 +74,21 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	return n, dbError(err, "count users")
 }
 
-// CreateUser inserts a user and sets its ID. It returns ErrConflict when the
-// username is taken.
+// CreateUser inserts a user and sets its ID. An empty role or source
+// defaults to UserRoleUser or SourceLocal, and an empty password hash is stored
+// as NULL. It returns ErrConflict when the username is taken.
 func (s *Store) CreateUser(ctx context.Context, u *User) error {
-	err := s.pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, must_change_password, disabled)
-		VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
-		u.Username, u.PasswordHash, u.MustChangePassword, u.Disabled).Scan(&u.ID, &u.CreatedAt)
+	if u.Role == "" {
+		u.Role = UserRoleUser
+	}
+	if u.Source == "" {
+		u.Source = SourceLocal
+	}
+	err := s.pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role, source, display_name, email, ldap_dn,
+			must_change_password, disabled)
+		VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9) RETURNING id, created_at`,
+		u.Username, u.PasswordHash, u.Role, u.Source, u.DisplayName, u.Email, u.LDAPDN,
+		u.MustChangePassword, u.Disabled).Scan(&u.ID, &u.CreatedAt)
 	return dbError(err, "create user %s", u.Username)
 }
 
@@ -84,9 +127,40 @@ func (s *Store) SetPassword(ctx context.Context, id int64, hash string, mustChan
 	return s.exec1(ctx, "UPDATE users SET password_hash = $2, must_change_password = $3 WHERE id = $1", id, hash, mustChange)
 }
 
-// SetUserDisabled enables or disables a user.
-func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) error {
-	return s.exec1(ctx, "UPDATE users SET disabled = $2 WHERE id = $1", id, disabled)
+// UserAccess changes a user's role or disabled flag; nil fields are kept.
+type UserAccess struct {
+	Role     *string
+	Disabled *bool
+}
+
+// SetUserAccess changes a user's role and disabled flag. It returns
+// ErrLastAdmin, changing nothing, when no enabled administrator would remain.
+func (s *Store) SetUserAccess(ctx context.Context, id int64, a UserAccess) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		// Locking the enabled administrators serializes concurrent changes
+		// that would each leave the other one as the last administrator.
+		rows, err := tx.Query(ctx, "SELECT id FROM users WHERE role = 'admin' AND NOT disabled FOR UPDATE")
+		if err != nil {
+			return dbError(err, "lock administrators")
+		}
+		admins, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return dbError(err, "lock administrators")
+		}
+		var (
+			role     string
+			disabled bool
+		)
+		err = tx.QueryRow(ctx, `UPDATE users SET role = COALESCE($2, role), disabled = COALESCE($3, disabled)
+			WHERE id = $1 RETURNING role, disabled`, id, a.Role, a.Disabled).Scan(&role, &disabled)
+		if err != nil {
+			return dbError(err, "update user %d", id)
+		}
+		if len(admins) == 1 && admins[0] == id && (role != UserRoleAdmin || disabled) {
+			return ErrLastAdmin
+		}
+		return nil
+	})
 }
 
 // TouchLogin records a successful login.
@@ -124,8 +198,8 @@ func (s *Store) CreateSession(ctx context.Context, sess *Session) error {
 
 // SessionUser returns the enabled user of an unexpired session.
 func (s *Store) SessionUser(ctx context.Context, id string, now time.Time) (*User, error) {
-	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.password_hash, u.must_change_password, u.disabled,
-			u.last_login_at, u.created_at
+	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.password_hash, u.role, u.source, u.display_name,
+			u.email, u.ldap_dn, u.must_change_password, u.disabled, u.last_login_at, u.created_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.id = $1 AND s.expires_at > $2 AND NOT u.disabled`, id, now))
 	return u, dbError(err, "session")

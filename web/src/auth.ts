@@ -1,9 +1,17 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api, ApiError } from './api'
 import type { User } from './types'
 
 // user is the signed-in user, or null.
 export const user = ref<User | null>(null)
+
+// isAdmin reports whether the signed-in user may manage the platform; other
+// users only read (PRD U-4). The server enforces it on every request.
+export const isAdmin = computed(() => user.value?.role === 'admin')
+
+// isLocal reports whether the signed-in user has a password here; directory
+// users change it in Windows AD.
+export const isLocal = computed(() => user.value?.source === 'local')
 
 let loaded = false
 

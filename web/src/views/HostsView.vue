@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { api, errorMessage } from '@/api'
+import { isAdmin } from '@/auth'
 import { useEvents } from '@/composables/events'
 import { commandStatusText, waitCommand } from '@/composables/command'
 import { ago, bytes, datetime, typeText } from '@/format'
@@ -23,7 +24,11 @@ const loading = ref(false)
 async function load() {
   loading.value = true
   try {
-    ;[hosts.value, tokens.value] = await Promise.all([api.get<Host[]>('/hosts'), api.get<RegisterToken[]>('/register-tokens')])
+    // Registration tokens are for administrators only.
+    ;[hosts.value, tokens.value] = await Promise.all([
+      api.get<Host[]>('/hosts'),
+      isAdmin.value ? api.get<RegisterToken[]>('/register-tokens') : Promise.resolve([]),
+    ])
   } catch (e) {
     ElMessage.error(errorMessage(e))
   } finally {
@@ -170,7 +175,7 @@ systemctl enable --now backup-agent`,
     <PageHeader :title="$t('nav.hosts')" :eyebrow="$t('nav.monitor')" :description="$t('hosts.description')">
       <template #actions>
         <el-button :icon="Refresh" @click="load">{{ $t('common.refresh') }}</el-button>
-        <el-button type="primary" :icon="Plus" @click="openTokenDialog">{{ $t('hosts.add') }}</el-button>
+        <el-button v-if="isAdmin" type="primary" :icon="Plus" @click="openTokenDialog">{{ $t('hosts.add') }}</el-button>
       </template>
     </PageHeader>
 
@@ -220,7 +225,7 @@ systemctl enable --now backup-agent`,
     </el-table>
     </div>
 
-    <div v-if="tokens.length" class="bk-panel">
+    <div v-if="isAdmin && tokens.length" class="bk-panel">
       <div class="bk-panel__head">
         <div class="bk-panel__title">{{ $t('hosts.tokens') }}</div>
         <span class="bk-panel__subtitle">{{ $t('hosts.tokensHint') }}</span>
@@ -241,7 +246,7 @@ systemctl enable --now backup-agent`,
 
     <el-drawer v-model="drawer" :title="selected?.name" size="min(960px, 90vw)">
       <template v-if="selected">
-        <div class="actions">
+        <div v-if="isAdmin" class="actions">
           <el-button v-if="!selected.paused" :disabled="!!selected.revoked_at" @click="setPaused(selected, true)">{{ $t('hosts.pause') }}</el-button>
           <el-button v-else type="success" @click="setPaused(selected, false)">{{ $t('hosts.resume') }}</el-button>
           <el-button :loading="rescanning" :disabled="selected.status !== 'online'" @click="rescan(selected)">{{ $t('hosts.rescan') }}</el-button>

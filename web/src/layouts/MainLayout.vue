@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, Calendar, ChatDotRound, Close, DataBoard, Expand, Files, Key, Monitor, Reading, Setting, SwitchButton, Tickets } from '@element-plus/icons-vue'
-import { logout, user } from '@/auth'
+import { isAdmin, isLocal, logout, user } from '@/auth'
 import AppLogo from '@/components/AppLogo.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
@@ -96,12 +96,14 @@ async function onCommand(cmd: string) {
           </button>
           <template #dropdown>
             <div class="profile-head">
-              <div class="profile-head__name">{{ user?.username }}</div>
-              <div class="profile-head__sub">{{ $t('nav.admin') }}</div>
+              <div class="profile-head__name">{{ user?.display_name || user?.username }}</div>
+              <div class="profile-head__sub">
+                <template v-if="user?.display_name">{{ user.username }} · </template>{{ isAdmin ? $t('users.roles.admin') : $t('users.roles.user') }}
+              </div>
             </div>
             <el-dropdown-menu>
               <el-dropdown-item command="settings" :icon="Setting" :disabled="locked">{{ $t('nav.settings') }}</el-dropdown-item>
-              <el-dropdown-item command="password" :icon="Key">{{ $t('password.title') }}</el-dropdown-item>
+              <el-dropdown-item v-if="isLocal" command="password" :icon="Key">{{ $t('password.title') }}</el-dropdown-item>
               <el-dropdown-item command="logout" :icon="SwitchButton" divided class="logout">{{ $t('nav.logout') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>

@@ -3,9 +3,17 @@
 
 export type Duration = string
 
+export type Role = 'admin' | 'user'
+export type UserSource = 'local' | 'ldap'
+
 export interface User {
   id: number
   username: string
+  role: Role
+  source: UserSource
+  display_name: string
+  email: string
+  ldap_dn?: string
   must_change_password: boolean
   disabled: boolean
   last_login_at?: string

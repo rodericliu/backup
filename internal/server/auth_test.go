@@ -164,13 +164,13 @@ func TestUserManagement(t *testing.T) {
 	do(t, admin, "GET", e.api("/auth/me"), nil, &me)
 
 	var bob store.User
-	if code := do(t, admin, "POST", e.api("/users"), createUserRequest{"bob", "bob-initial-1"}, &bob); code != http.StatusCreated || !bob.MustChangePassword {
+	if code := do(t, admin, "POST", e.api("/users"), createUserRequest{Username: "bob", Password: "bob-initial-1"}, &bob); code != http.StatusCreated || !bob.MustChangePassword {
 		t.Fatalf("create bob = %d %+v", code, bob)
 	}
-	if code := do(t, admin, "POST", e.api("/users"), createUserRequest{"bob", "bob-initial-1"}, nil); code != http.StatusConflict {
+	if code := do(t, admin, "POST", e.api("/users"), createUserRequest{Username: "bob", Password: "bob-initial-1"}, nil); code != http.StatusConflict {
 		t.Errorf("duplicate user = %d", code)
 	}
-	if code := do(t, admin, "POST", e.api("/users"), createUserRequest{"bad name", "bob-initial-1"}, nil); code != http.StatusBadRequest {
+	if code := do(t, admin, "POST", e.api("/users"), createUserRequest{Username: "bad name", Password: "bob-initial-1"}, nil); code != http.StatusBadRequest {
 		t.Errorf("invalid username = %d", code)
 	}
 

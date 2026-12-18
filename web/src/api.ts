@@ -21,6 +21,14 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
 }
 
+// onForbidden is called when a request fails with 403 FORBIDDEN, for example
+// after an administrator changed the user's role.
+let onForbidden: () => void = () => {}
+
+export function setForbiddenHandler(fn: () => void) {
+  onForbidden = fn
+}
+
 export function queryString(q?: Query): string {
   if (!q) return ''
   const p = new URLSearchParams()
@@ -61,6 +69,7 @@ export async function responseError(resp: Response, path: string): Promise<ApiEr
     // not JSON
   }
   if (resp.status === 401 && !path.startsWith('/auth/login')) onUnauthorized()
+  if (resp.status === 403 && code === 'FORBIDDEN') onForbidden()
   return new ApiError(resp.status, code, message)
 }
 

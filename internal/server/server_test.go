@@ -10,8 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -73,11 +73,40 @@ func (c *clock) Add(d time.Duration) {
 
 // browser returns a client of the web listener with its own cookie jar.
 func (e *testEnv) browser() *http.Client {
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		e.t.Fatal(err)
+	return &http.Client{Transport: e.web.Client().Transport, Jar: &testJar{}}
+}
+
+// testJar is a cookie jar for a single host that ignores Expires: cookies
+// expire by the server's test clock, not the wall clock that net/http's
+// cookiejar uses. Max-Age=0 still deletes a cookie.
+type testJar struct {
+	mu      sync.Mutex
+	cookies map[string]*http.Cookie
+}
+
+func (j *testJar) SetCookies(_ *url.URL, cookies []*http.Cookie) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.cookies == nil {
+		j.cookies = make(map[string]*http.Cookie)
 	}
-	return &http.Client{Transport: e.web.Client().Transport, Jar: jar}
+	for _, c := range cookies {
+		if c.MaxAge < 0 {
+			delete(j.cookies, c.Name)
+			continue
+		}
+		j.cookies[c.Name] = &http.Cookie{Name: c.Name, Value: c.Value}
+	}
+}
+
+func (j *testJar) Cookies(*url.URL) []*http.Cookie {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var cs []*http.Cookie
+	for _, c := range j.cookies {
+		cs = append(cs, c)
+	}
+	return cs
 }
 
 // api returns the URL of a web API path.
