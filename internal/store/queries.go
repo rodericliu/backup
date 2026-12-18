@@ -213,3 +213,22 @@ func (s *Store) LastSuccesses(ctx context.Context) ([]LastSuccess, error) {
 	})
 	return out, dbError(err, "last successes")
 }
+
+// UnalertedFailures returns up to limit failed jobs not yet pushed as alerts
+// (PRD W-5), oldest planned first.
+func (s *Store) UnalertedFailures(ctx context.Context, limit int) ([]Job, error) {
+	return s.queryJobs(ctx, "SELECT "+listJobColumns+` FROM jobs WHERE status = 'failed' AND alerted_at IS NULL
+		ORDER BY scheduled_at, id LIMIT $1`, limit)
+}
+
+// MarkAlerted records that the failures of jobs were pushed; nil marks all
+// failed jobs, so that only later failures are alerted.
+func (s *Store) MarkAlerted(ctx context.Context, ids []uuid.UUID, at time.Time) error {
+	var err error
+	if ids == nil {
+		_, err = s.pool.Exec(ctx, "UPDATE jobs SET alerted_at = $1 WHERE status = 'failed' AND alerted_at IS NULL", at)
+	} else {
+		_, err = s.pool.Exec(ctx, "UPDATE jobs SET alerted_at = $1 WHERE id = ANY($2) AND alerted_at IS NULL", at, ids)
+	}
+	return dbError(err, "mark alerted jobs")
+}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -22,7 +23,7 @@ import (
 )
 
 // A WeCom (企业微信) group robot receives a daily backup report (PRD W-1 ~
-// W-4). The settings are made on the web and
+// W-4) and real-time alerts (PRD W-5). The settings are made on the web and
 // stored in the settings table. The webhook URL contains the robot's key, so
 // it is encrypted with the master key like the assistant API key and never
 // returned to the browser. Messages are in Chinese.
@@ -41,6 +42,12 @@ const (
 	// wecomMaxBytes is the size limit of a markdown message.
 	wecomMaxBytes = 4096
 	wecomTimeout  = 10 * time.Second
+	// offlineAlertDelay is how long a host must be without heartbeat before
+	// it is alerted, so that agent restarts do not alert.
+	offlineAlertDelay = 5 * time.Minute
+	// maxAlertJobs bounds the failed jobs of one alert; the rest follow a
+	// minute later.
+	maxAlertJobs = 20
 	// maxReportFailures bounds the failures listed in a daily report.
 	maxReportFailures = 30
 )
@@ -58,6 +65,7 @@ type storedWecom struct {
 	Report bool   `json:"report"`
 	// ReportTime is "HH:MM" in the configured timezone.
 	ReportTime string    `json:"report_time"`
+	Alerts     bool      `json:"alerts"`
 	UpdatedAt  time.Time `json:"updated_at"`
 	UpdatedBy  string    `json:"updated_by"`
 }
@@ -75,8 +83,13 @@ type wecomConfig struct {
 type wecomState struct {
 	// NextReport is when the next daily report is due; zero schedules it at
 	// the next report time.
-	NextReport   time.Time `json:"next_report,omitzero"`
-	LastReportAt time.Time `json:"last_report_at,omitzero"`
+	NextReport time.Time `json:"next_report,omitzero"`
+	// OfflineHosts and StaleProjects are the alerted problems that have not
+	// recovered yet, by ID, with the time of the alert.
+	OfflineHosts  map[int64]time.Time `json:"offline_hosts,omitzero"`
+	StaleProjects map[int64]time.Time `json:"stale_projects,omitzero"`
+	LastReportAt  time.Time           `json:"last_report_at,omitzero"`
+	LastAlertAt   time.Time           `json:"last_alert_at,omitzero"`
 	// LastError is the newest failure to send a message, cleared by the next
 	// message sent.
 	LastError   string    `json:"last_error,omitzero"`
@@ -160,6 +173,7 @@ type WecomSettings struct {
 	WebURL     string    `json:"web_url"`
 	Report     bool      `json:"report"`
 	ReportTime string    `json:"report_time"`
+	Alerts     bool      `json:"alerts"`
 	UpdatedAt  time.Time `json:"updated_at,omitzero"`
 	UpdatedBy  string    `json:"updated_by,omitempty"`
 	// Error explains why the saved webhook URL is not used.
@@ -168,13 +182,14 @@ type WecomSettings struct {
 	Timezone     string    `json:"timezone"`
 	NextReport   time.Time `json:"next_report,omitzero"`
 	LastReportAt time.Time `json:"last_report_at,omitzero"`
+	LastAlertAt  time.Time `json:"last_alert_at,omitzero"`
 	LastError    string    `json:"last_error,omitempty"`
 	LastErrorAt  time.Time `json:"last_error_at,omitzero"`
 }
 
 func (s *Server) wecomSettings(ctx context.Context) (*WecomSettings, error) {
 	now := s.now()
-	out := &WecomSettings{ReportTime: defaultReportTime, Report: true, Timezone: zoneName(s.cfg.Location, now)}
+	out := &WecomSettings{ReportTime: defaultReportTime, Report: true, Alerts: true, Timezone: zoneName(s.cfg.Location, now)}
 	c, err := s.loadWecom(ctx)
 	if err != nil || c == nil {
 		return out, err
@@ -184,9 +199,9 @@ func (s *Server) wecomSettings(ctx context.Context) (*WecomSettings, error) {
 		return nil, err
 	}
 	*out = WecomSettings{
-		Configured: true, Hint: c.Hint, WebURL: c.WebURL, Report: c.Report, ReportTime: c.ReportTime,
+		Configured: true, Hint: c.Hint, WebURL: c.WebURL, Report: c.Report, ReportTime: c.ReportTime, Alerts: c.Alerts,
 		UpdatedAt: c.UpdatedAt, UpdatedBy: c.UpdatedBy, Error: c.err, Timezone: out.Timezone,
-		LastReportAt: st.LastReportAt, LastError: st.LastError, LastErrorAt: st.LastErrorAt,
+		LastReportAt: st.LastReportAt, LastAlertAt: st.LastAlertAt, LastError: st.LastError, LastErrorAt: st.LastErrorAt,
 	}
 	if c.Report {
 		out.NextReport = st.NextReport
@@ -211,6 +226,7 @@ type wecomRequest struct {
 	WebURL     string `json:"web_url"`
 	Report     bool   `json:"report"`
 	ReportTime string `json:"report_time"`
+	Alerts     bool   `json:"alerts"`
 }
 
 func (s *Server) putWecom(w http.ResponseWriter, r *http.Request) error {
@@ -248,7 +264,7 @@ func (s *Server) putWecom(w http.ResponseWriter, r *http.Request) error {
 		return badRequest("webhook is required")
 	}
 	u := currentUser(r)
-	stored := storedWecom{WebURL: webURL, Report: req.Report, ReportTime: reportTime, UpdatedAt: s.now(), UpdatedBy: u.Username}
+	stored := storedWecom{WebURL: webURL, Report: req.Report, ReportTime: reportTime, Alerts: req.Alerts, UpdatedAt: s.now(), UpdatedBy: u.Username}
 	if webhook != "" {
 		stored.Sealed, stored.Hint = s.sealer.Seal([]byte(webhook), wecomAAD), webhookHint(webhook)
 	} else {
@@ -262,6 +278,15 @@ func (s *Server) putWecom(w http.ResponseWriter, r *http.Request) error {
 	if old == nil || old.Report != stored.Report || old.ReportTime != stored.ReportTime {
 		st.NextReport = time.Time{}
 	}
+	if !stored.Alerts {
+		st.OfflineHosts, st.StaleProjects = nil, nil
+	}
+	if stored.Alerts && (old == nil || !old.Alerts) {
+		// Only failures from now on are alerted.
+		if err := s.store.MarkAlerted(ctx, nil, s.now()); err != nil {
+			return err
+		}
+	}
 	if err := s.store.SetSetting(ctx, settingWecom, stored); err != nil {
 		return err
 	}
@@ -270,7 +295,7 @@ func (s *Server) putWecom(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.audit(r, u, auditWecomUpdate, "setting", settingWecom, map[string]any{
 		"hint": stored.Hint, "webhook_changed": webhook != "", "web_url": webURL,
-		"report": stored.Report, "report_time": reportTime,
+		"report": stored.Report, "report_time": reportTime, "alerts": stored.Alerts,
 	})
 	out, err := s.wecomSettings(ctx)
 	if err != nil {
@@ -345,7 +370,7 @@ func (s *Server) testWecom(w http.ResponseWriter, r *http.Request) error {
 	}
 	b := &markdown{}
 	b.line("**备份平台测试消息**")
-	b.quote("企业微信机器人配置正确，日报会发送到这个群。")
+	b.quote("企业微信机器人配置正确，日报和告警会发送到这个群。")
 	b.quote("操作人：%s · %s", currentUser(r).Username, s.longTime(s.now()))
 	return writeJSON(w, http.StatusOK, wecomResult(s.sendWecom(r.Context(), webhook, b.String(webURL))))
 }
@@ -406,12 +431,13 @@ func (s *Server) sendWecom(ctx context.Context, webhook, content string) error {
 	return nil
 }
 
-// notifyWecom is a background task: it sends the daily report when due.
+// notifyWecom is a background task: it sends the daily report when due and
+// the alerts of new problems and recoveries.
 func (s *Server) notifyWecom(ctx context.Context) error {
 	s.wecomMu.Lock()
 	defer s.wecomMu.Unlock()
 	c, err := s.loadWecom(ctx)
-	if err != nil || c == nil || !c.Report {
+	if err != nil || c == nil || (!c.Report && !c.Alerts) {
 		return err
 	}
 	if c.err != "" {
@@ -423,10 +449,17 @@ func (s *Server) notifyWecom(ctx context.Context) error {
 	}
 	before := *st
 	now := s.now()
-	sendErr := s.reportIfDue(ctx, c, st, now)
+	var errs []error
+	if c.Report {
+		errs = append(errs, s.reportIfDue(ctx, c, st, now))
+	}
+	if c.Alerts {
+		errs = append(errs, s.alert(ctx, c, st, now))
+	}
+	sendErr := errors.Join(errs...)
 	if sendErr != nil {
 		st.LastError, st.LastErrorAt = sendErr.Error(), now
-	} else if st.LastReportAt != before.LastReportAt {
+	} else if st.LastReportAt != before.LastReportAt || st.LastAlertAt != before.LastAlertAt {
 		st.LastError, st.LastErrorAt = "", time.Time{}
 	}
 	return errors.Join(sendErr, s.store.SetSetting(ctx, settingWecomState, st))
@@ -574,6 +607,146 @@ func (s *Server) dailyReport(ctx context.Context, webURL string, from, to time.T
 		}
 	}
 	return b.String(webURL), nil
+}
+
+// alert sends the new failures and the hosts and projects that went bad or
+// recovered since the last run, in one message (PRD W-5).
+func (s *Server) alert(ctx context.Context, c *wecomConfig, st *wecomState, now time.Time) error {
+	jobs, err := s.store.UnalertedFailures(ctx, maxAlertJobs)
+	if err != nil {
+		return err
+	}
+	hosts, err := s.store.Hosts(ctx)
+	if err != nil {
+		return err
+	}
+	names := make(map[int64]string, len(hosts))
+	// Projects of paused or revoked hosts are not expected to back up.
+	paused := make(map[int64]bool)
+	for _, h := range hosts {
+		names[h.ID] = h.Name
+		if h.Paused || !h.RevokedAt.IsZero() {
+			paused[h.ID] = true
+		}
+	}
+
+	offline := copyTimes(st.OfflineHosts)
+	var down, up []string
+	for i := range hosts {
+		h := &hosts[i]
+		alerted := !offline[h.ID].IsZero()
+		switch {
+		case !h.RevokedAt.IsZero() || h.LastHeartbeatAt.IsZero():
+			delete(offline, h.ID)
+		case now.Sub(h.LastHeartbeatAt) > max(s.cfg.Agent.HeartbeatTimeout.Std(), offlineAlertDelay):
+			if !alerted {
+				offline[h.ID] = now
+				down = append(down, fmt.Sprintf("%s 最后心跳 %s", h.Name, s.shortTime(h.LastHeartbeatAt)))
+			}
+		case s.hostView(h).Status == HostOnline && alerted:
+			delete(offline, h.ID)
+			up = append(up, h.Name)
+		}
+	}
+	for id := range offline {
+		if _, ok := names[id]; !ok {
+			delete(offline, id)
+		}
+	}
+
+	health, err := s.projectHealth(ctx, names, now)
+	if err != nil {
+		return err
+	}
+	stale := copyTimes(st.StaleProjects)
+	seen := make(map[int64]bool, len(health))
+	var bad, good []string
+	for _, p := range health {
+		alerted := !stale[p.ID].IsZero()
+		if !p.Enabled {
+			continue
+		}
+		seen[p.ID] = true
+		last := newest(p.LastFull, p.LastIncr)
+		switch {
+		case p.Stale && !alerted && !paused[p.HostID]:
+			stale[p.ID] = now
+			bad = append(bad, fmt.Sprintf("%s（%s）最近成功 %s", p.Name, p.HostName, s.shortTime(last)))
+		case !p.Stale && alerted:
+			delete(stale, p.ID)
+			good = append(good, fmt.Sprintf("%s（%s）最近成功 %s", p.Name, p.HostName, s.shortTime(last)))
+		}
+	}
+	for id := range stale {
+		if !seen[id] {
+			delete(stale, id)
+		}
+	}
+
+	if len(jobs) == 0 && len(down) == 0 && len(up) == 0 && len(bad) == 0 && len(good) == 0 {
+		st.OfflineHosts, st.StaleProjects = offline, stale
+		return nil
+	}
+	// build renders the first n failed jobs and the other events.
+	build := func(n int) *markdown {
+		b := &markdown{}
+		if n > 0 || len(down) > 0 || len(bad) > 0 {
+			b.line("## %s", warn("备份告警"))
+		} else {
+			b.line("## %s", info("备份恢复通知"))
+		}
+		section := func(title string, lines []string) {
+			if len(lines) == 0 {
+				return
+			}
+			b.line("**%s**", title)
+			for _, l := range lines {
+				b.quote("%s", l)
+			}
+		}
+		if n > 0 {
+			b.line("**任务失败**")
+			for i := range jobs[:n] {
+				j := &jobs[i]
+				b.quote("%s（%s）%s · 计划 %s", j.Project, names[j.HostID], jobTypeText(j.Type), s.shortTime(j.ScheduledAt))
+				b.quote("%s%s", failureText(j), jobLink(c.WebURL, j.ID))
+			}
+		}
+		section("主机离线", down)
+		section("项目超过 2 个全量周期无成功备份", bad)
+		section("主机恢复在线", up)
+		section("项目已恢复备份", good)
+		return b
+	}
+	// Failed jobs that do not fit follow in the next message.
+	n := len(jobs)
+	b := build(n)
+	for n > 1 && !b.fits(c.WebURL) {
+		n--
+		b = build(n)
+	}
+	jobs = jobs[:n]
+	if err := s.sendWecom(ctx, c.webhook, b.String(c.WebURL)); err != nil {
+		return fmt.Errorf("alert: %w", err)
+	}
+	ids := make([]uuid.UUID, len(jobs))
+	for i := range jobs {
+		ids[i] = jobs[i].ID
+	}
+	if len(ids) > 0 {
+		if err := s.store.MarkAlerted(ctx, ids, now); err != nil {
+			return err
+		}
+	}
+	st.OfflineHosts, st.StaleProjects, st.LastAlertAt = offline, stale, now
+	return nil
+}
+
+// copyTimes copies m, or returns an empty map for nil.
+func copyTimes(m map[int64]time.Time) map[int64]time.Time {
+	out := make(map[int64]time.Time, len(m))
+	maps.Copy(out, m)
+	return out
 }
 
 func newest(a, b time.Time) time.Time {

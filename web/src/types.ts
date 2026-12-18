@@ -388,12 +388,14 @@ export interface WecomSettings {
   web_url: string
   report: boolean
   report_time: string
+  alerts: boolean
   updated_at?: string
   updated_by?: string
   error?: string
   timezone: string
   next_report?: string
   last_report_at?: string
+  last_alert_at?: string
   last_error?: string
   last_error_at?: string
 }

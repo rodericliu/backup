@@ -6,7 +6,7 @@ import { datetime } from '@/format'
 import type { WecomResult, WecomSettings } from '@/types'
 import { t } from '@/i18n'
 
-// WeCom group robot for the daily report (PRD W-1 ~ W-4). The
+// WeCom group robot for the daily report and alerts (PRD W-1 ~ W-5). The
 // webhook URL contains the robot key; it is stored encrypted and never sent
 // back to the browser.
 const settings = ref<WecomSettings | null>(null)
@@ -15,7 +15,7 @@ const saving = ref(false)
 const testing = ref(false)
 const reporting = ref(false)
 const result = ref<{ title: string; ok: boolean; error?: string } | null>(null)
-const form = reactive({ webhook: '', web_url: '', report: true, report_time: '09:00' })
+const form = reactive({ webhook: '', web_url: '', report: true, report_time: '09:00', alerts: true })
 
 function fill(s: WecomSettings) {
   settings.value = s
@@ -24,6 +24,7 @@ function fill(s: WecomSettings) {
     web_url: s.web_url || (s.configured ? '' : window.location.origin),
     report: s.report,
     report_time: s.report_time,
+    alerts: s.alerts,
   })
 }
 
@@ -121,6 +122,7 @@ async function remove() {
             {{ settings.report ? datetime(settings.next_report) : $t('wecom.off') }}
           </el-descriptions-item>
           <el-descriptions-item :label="$t('wecom.lastReport')">{{ settings.last_report_at ? datetime(settings.last_report_at) : '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('wecom.lastAlert')">{{ settings.last_alert_at ? datetime(settings.last_alert_at) : '-' }}</el-descriptions-item>
         </template>
       </el-descriptions>
 
@@ -151,6 +153,10 @@ async function remove() {
           />
           <span class="muted zone">{{ settings?.timezone }}</span>
           <div class="muted field-hint">{{ $t('wecom.reportHint') }}</div>
+        </el-form-item>
+        <el-form-item :label="$t('wecom.alerts')">
+          <el-switch v-model="form.alerts" />
+          <div class="muted field-hint">{{ $t('wecom.alertsHint') }}</div>
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="saving" :disabled="!canSave()" @click="save">{{ $t('common.save') }}</el-button>
