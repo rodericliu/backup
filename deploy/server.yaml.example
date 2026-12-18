@@ -37,6 +37,9 @@ assistant:                      # read-only AI assistant (OpenAI Responses API);
   timeout: 3m                   # per model request
   max_tool_rounds: 8            # model requests per answer
 
+mcp:                            # read-only MCP endpoint /mcp for MCP clients (Claude Code, Cursor, opencode, …)
+  enabled: false                # users authenticate with personal API tokens (Settings > API tokens), offered only when enabled
+
 ldap:                           # Windows AD sign-in; first-time domain users become read-only users
   enabled: false
   host: dc01.corp.example.com   # with TLS, the name in the DC certificate (not an IP)

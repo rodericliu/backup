@@ -30,6 +30,11 @@ const (
 	aiMaxJobs     = 50
 	aiFailures    = 20
 	aiLogTail     = 3000
+
+	aiMaxChains        = 20
+	aiMaxRestorePoints = 30
+	aiMaxProgress      = 20
+	aiMaxEvents        = 200
 )
 
 // Time periods understood by the tools.
@@ -121,6 +126,23 @@ func (s *Server) assistantTools() []assistant.Tool {
 				"at":     map[string]any{"type": "string", "description": "恢复到不晚于此时间的最新备份点，RFC 3339 或 YYYY-MM-DD HH:MM"},
 			}),
 			Call: aiCall(s.aiRestorePlan),
+		},
+		{
+			Name: "list_chains",
+			Description: fmt.Sprintf("列出一个项目的备份链（最新的在前，最多 %d 条）：每条链的状态、开始时间、最后一个备份的时间、目录、全量和增量个数、各状态的任务数和备份量，"+
+				"以及项目的可恢复时间点（最新的在前，最多 %d 个；数据一致于该时间）。被保留策略清理的链默认不列出。", aiMaxChains, aiMaxRestorePoints),
+			Parameters: obj(projectProps, map[string]any{
+				"include_deleted": map[string]any{"type": "boolean", "description": "是否包含已被保留策略清理的链"},
+			}),
+			Call: aiCall(s.aiListChains),
+		},
+		{
+			Name: "job_events",
+			Description: "查看一个备份任务的事件时间线，按时间先后：状态变化（排队、运行、成功或失败及错误码）、进度采样（已写入大小、速度、已耗时）、保留策略清理备份链的记录和其他消息。" +
+				"用于了解任务的执行过程、为什么慢或在哪一步失败。",
+			Parameters: map[string]any{"type": "object", "additionalProperties": false, "required": []string{"job_id"},
+				"properties": map[string]any{"job_id": map[string]any{"type": "string", "description": "任务 ID（UUID）"}}},
+			Call: aiCall(s.aiJobEvents),
 		},
 	}
 }
@@ -988,4 +1010,156 @@ func (s *Server) aiRestorePlan(ctx context.Context, a *struct {
 		"notes":            g.Notes,
 		"guide_url":        "/jobs?id=" + j.ID.String(),
 	}, nil
+}
+
+type aiChain struct {
+	ID        string         `json:"id"`
+	Status    string         `json:"status"`
+	StartedAt string         `json:"started_at"`
+	LastJobAt string         `json:"last_job_at,omitzero"`
+	DeletedAt string         `json:"deleted_at,omitzero"`
+	Dir       string         `json:"dir,omitzero"`
+	Full      int            `json:"full_jobs"`
+	Incr      int            `json:"incr_jobs"`
+	Counts    map[string]int `json:"counts"`
+	Size      string         `json:"backup_size"`
+}
+
+func (s *Server) aiListChains(ctx context.Context, a *struct {
+	aiProjectRef
+	IncludeDeleted bool `json:"include_deleted"`
+}) (any, error) {
+	p, names, err := s.project(ctx, a.aiProjectRef)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.chains(ctx, p.ID, a.IncludeDeleted)
+	if err != nil {
+		return nil, err
+	}
+	chainOf := map[uuid.UUID]string{}
+	out := make([]aiChain, 0, min(len(resp.Chains), aiMaxChains))
+	for i, c := range resp.Chains {
+		v := aiChain{
+			ID: c.ID.String(), Status: c.Status, StartedAt: s.aiTime(c.StartedAt), LastJobAt: s.aiTime(c.LastJobAt),
+			DeletedAt: s.aiTime(c.DeletedAt), Counts: map[string]int{},
+		}
+		var bytes int64
+		for _, j := range c.Jobs {
+			chainOf[j.ID] = v.ID
+			v.Counts[string(j.Status)]++
+			switch j.Type {
+			case api.JobFull:
+				v.Full++
+			case api.JobIncr:
+				v.Incr++
+			}
+			if j.Status.Succeeded() {
+				bytes += j.CompressedSize
+			}
+			if v.Dir == "" && j.Path != "" {
+				v.Dir = path.Dir(path.Dir(j.Path))
+			}
+		}
+		v.Size = sizeText(bytes)
+		if i < aiMaxChains {
+			out = append(out, v)
+		}
+	}
+	points := make([]map[string]string, 0, min(len(resp.RestorePoints), aiMaxRestorePoints))
+	for _, rp := range resp.RestorePoints[:min(len(resp.RestorePoints), aiMaxRestorePoints)] {
+		points = append(points, map[string]string{
+			"job_id": rp.JobID.String(), "type": string(rp.Type), "consistent_as_of": s.aiTime(rp.At), "chain_id": chainOf[rp.JobID],
+		})
+	}
+	return map[string]any{
+		"project": p.Name, "host": names[p.HostID], "container": p.Container,
+		"chains_total": len(resp.Chains), "chains": out,
+		"restore_points_total": len(resp.RestorePoints), "restore_points": points,
+		"chains_url": fmt.Sprintf("/jobs?project_id=%d&tab=chains", p.ID),
+	}, nil
+}
+
+func (s *Server) aiJobEvents(ctx context.Context, a *struct {
+	JobID string `json:"job_id"`
+}) (any, error) {
+	j, err := s.jobByID(ctx, a.JobID)
+	if err != nil {
+		return nil, err
+	}
+	names, err := s.hostNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	events, err := s.store.JobEvents(ctx, j.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Long jobs record many progress samples; keep an even selection
+	// including the first and the last.
+	var progress []int
+	for i, e := range events {
+		if e.Type == api.EventProgress {
+			progress = append(progress, i)
+		}
+	}
+	keep := make(map[int]bool, len(progress))
+	if n := len(progress); n <= aiMaxProgress {
+		for _, i := range progress {
+			keep[i] = true
+		}
+	} else {
+		for k := range aiMaxProgress {
+			keep[progress[k*(n-1)/(aiMaxProgress-1)]] = true
+		}
+	}
+	out := []map[string]any{}
+	for i, e := range events {
+		if e.Type == api.EventProgress && !keep[i] {
+			continue
+		}
+		out = append(out, s.aiEvent(e))
+	}
+	res := map[string]any{"job": s.aiJob(j, names), "total_events": len(events)}
+	if omitted := len(progress) - len(keep); omitted > 0 {
+		res["progress_samples_omitted"] = omitted
+	}
+	if len(out) > aiMaxEvents {
+		res["older_events_omitted"] = len(out) - aiMaxEvents
+		out = out[len(out)-aiMaxEvents:]
+	}
+	res["events"] = out
+	return res, nil
+}
+
+// aiEvent describes a job event; text from the hosts is redacted.
+func (s *Server) aiEvent(e api.JobEvent) map[string]any {
+	v := map[string]any{}
+	switch e.Type {
+	case api.EventProgress:
+		var p api.Progress
+		if json.Unmarshal(e.Payload, &p) == nil {
+			v = map[string]any{"written": sizeText(p.CompressedBytes), "rate": sizeText(int64(p.BytesPerSecond)) + "/s",
+				"elapsed": aiDuration(p.Elapsed.Std())}
+		}
+	case api.EventCleanup:
+		var c api.CleanupEvent
+		if json.Unmarshal(e.Payload, &c) == nil {
+			v = map[string]any{"chain_id": c.ChainID, "dir": c.Dir, "last_backup_at": s.aiTime(c.LastAt), "reason": c.Reason}
+		}
+	default:
+		if json.Unmarshal(e.Payload, &v) != nil && len(e.Payload) > 0 {
+			v = map[string]any{"payload": redact(string(e.Payload))}
+		}
+		for k, x := range v {
+			if str, ok := x.(string); ok {
+				v[k] = redact(str)
+			}
+		}
+	}
+	if v == nil { // a null payload
+		v = map[string]any{}
+	}
+	v["at"], v["type"] = s.aiTime(e.At), e.Type
+	return v
 }

@@ -96,6 +96,50 @@ Web 右上角的“助手”可以用自然语言询问备份情况，例如“�
 
 需要 backup-server 能访问 `assistant.base_url`（默认 `https://api.openai.com/v1`），走代理时设置 `HTTPS_PROXY`。
 
+### MCP 接口
+
+同事可以在自己的 MCP 客户端（Claude Code、Cursor、opencode、Claude Desktop 等）里查询备份情况。`POST /mcp`（Web 端口，经 nginx 转发）提供和 AI 助手相同的只读工具：`list_hosts`、`get_host`、`find_projects`、`list_jobs`、`backup_summary`、`get_job`、`latest_backups`、`restore_plan`、`list_chains`、`job_events`。
+
+1. `server.yaml` 中设置 `mcp.enabled: true`，重启 backup-server（默认关闭，关闭时 `/mcp` 返回 404，设置页也不显示 API token）
+2. 每个用户在 Web 的“设置 → API token”中生成自己的 token（`bk_` 开头，只显示一次，有效期 30 天 / 90 天 / 1 年），页面上有各客户端的配置示例
+3. 配置客户端，例如：
+
+```bash
+# Claude Code
+claude mcp add --transport http backup https://bup.ideawisegroup.com/mcp \
+  --header "Authorization: Bearer bk_xxxxxxxx"
+```
+
+```json
+// opencode：opencode.json 或 ~/.config/opencode/opencode.json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "backup": {
+      "type": "remote",
+      "url": "https://bup.ideawisegroup.com/mcp",
+      "headers": { "Authorization": "Bearer bk_xxxxxxxx" }
+    }
+  }
+}
+```
+
+```json
+// Cursor：~/.cursor/mcp.json
+{
+  "mcpServers": {
+    "backup": {
+      "url": "https://bup.ideawisegroup.com/mcp",
+      "headers": { "Authorization": "Bearer bk_xxxxxxxx" }
+    }
+  }
+}
+```
+
+- 普通用户和管理员的 token 都能调用所有工具，工具只读；时间按 `server.yaml` 的 `timezone` 显示
+- token 过期、被吊销或所属用户被禁用时返回 401；token 不能访问其他 Web API。数据库只保存 token 的哈希，生成和吊销记入审计日志，每次调用不记审计（server 日志记录用户和工具名）
+- 实现为无状态的 Streamable HTTP（协议版本 2025-03-26 至 2025-11-25）：每个请求一条 JSON-RPC 消息，直接返回 `application/json`，不使用会话和 SSE
+
 ### 用户与 Windows AD 登录
 
 用户分为管理员和普通用户：普通用户只读，管理操作（立即执行、取消、项目和主机管理、注册 token、用户管理、审计日志、AI API key）只限管理员。

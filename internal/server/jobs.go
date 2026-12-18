@@ -156,17 +156,27 @@ func (s *Server) projectChains(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	chains, err := s.store.ProjectChains(r.Context(), p.ID, r.URL.Query().Get("include_deleted") == "true", maxChains)
+	resp, err := s.chains(r.Context(), p.ID, r.URL.Query().Get("include_deleted") == "true")
 	if err != nil {
 		return err
+	}
+	return writeJSON(w, http.StatusOK, resp)
+}
+
+// chains returns a project's chains, newest first, with their jobs and the
+// restore points, newest first.
+func (s *Server) chains(ctx context.Context, projectID int64, includeDeleted bool) (*ChainsResponse, error) {
+	chains, err := s.store.ProjectChains(ctx, projectID, includeDeleted, maxChains)
+	if err != nil {
+		return nil, err
 	}
 	ids := make([]uuid.UUID, len(chains))
 	for i := range chains {
 		ids[i] = chains[i].ID
 	}
-	jobs, err := s.store.ChainJobs(r.Context(), ids)
+	jobs, err := s.store.ChainJobs(ctx, ids)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	byChain := make(map[uuid.UUID][]store.Job)
 	for _, j := range jobs {
@@ -189,7 +199,7 @@ func (s *Server) projectChains(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	slices.SortFunc(resp.RestorePoints, func(a, b RestorePoint) int { return b.At.Compare(a.At) })
-	return writeJSON(w, http.StatusOK, resp)
+	return &resp, nil
 }
 
 // restoreSequence returns the backups to apply to restore target, full

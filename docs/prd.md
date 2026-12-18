@@ -351,6 +351,7 @@
 | U-8 | agent token 只在数据库中保存哈希 | P0 |
 | U-10 | Windows AD 登录（可选，默认关闭）：登录页同一个表单，本地账号走本地密码，其他用户名经 LDAP 到 AD 认证（支持 `jdoe`、`DOMAIN\jdoe`、UPN、邮箱）；域账号首次登录自动创建为普通用户，之后每次登录同步显示名、邮箱和 DN；与本地账号同名、AD 中已禁用或在平台上被禁用的账号不能登录；域账号不能在平台上修改或重置密码；凭据错误返回 401，DC 不可达返回 503，本地账号不受影响 | P1 |
 | U-11 | 个人 API token：所有用户都可以在设置页生成自己的 token（前缀 `bk_`，需填写备注，有效期 30 天 / 90 天 / 1 年），明文只在生成时显示一次，数据库只保存哈希；列表显示备注、创建时间、过期时间、最后使用时间，可随时吊销。普通用户只能查看和吊销自己的 token，管理员可以查看和吊销所有人的。token 只用于 MCP 接口（`Authorization: Bearer`），不能访问其他 Web API；过期、被吊销或所属用户被禁用时返回 401。生成和吊销记审计，每次调用不记 | P1 |
+| U-12 | MCP 接口（可选，`mcp.enabled`，默认关闭）：MCP 客户端（Claude Code、Cursor、opencode 等）用个人 API token 调用与 AI 助手相同的只读工具，普通用户也能调用全部工具；关闭时 `/mcp` 返回 404，设置页不显示 API token。详见 8.3 | P1 |
 
 ### 6.8 企业微信日报（第二阶段）
 
@@ -417,6 +418,20 @@
 | `/audit-logs` | 审计查询（只限管理员） |
 | `/users` | 用户管理（只限管理员） |
 | `/api-tokens` | 个人 API token：列表、生成、吊销（普通用户只限自己的） |
+
+### 8.3 MCP（`POST /mcp`，Bearer 个人 API token）
+
+挂在 Web 端口，经 nginx 转发。无状态的 Streamable HTTP：每个 POST 一条 JSON-RPC 2.0 消息，直接返回 `application/json`，不使用 SSE 和会话（`GET`、`DELETE` 返回 405）。支持协议版本 2025-03-26、2025-06-18、2025-11-25，其他版本的 `MCP-Protocol-Version` 返回 400；带其他域名 `Origin` 的请求返回 403。
+
+| 方法 | 说明 |
+|---|---|
+| `initialize` | 协商协议版本，返回 tools 能力、服务信息和使用说明（时区、站内链接的完整地址） |
+| `notifications/initialized` | 通知，返回 202 |
+| `ping` | 返回空结果 |
+| `tools/list` | 列出工具（与 AI 助手共用定义和 JSON Schema，标注只读） |
+| `tools/call` | 调用工具；工具出错时返回 `isError: true` 的结果，未知工具返回 JSON-RPC 错误 -32602 |
+
+工具：`list_hosts`、`get_host`、`find_projects`、`list_jobs`、`backup_summary`、`get_job`、`latest_backups`、`restore_plan`、`list_chains`（项目的备份链和可恢复时间点）、`job_events`（任务的事件时间线：状态变化、进度、链清理）。时间按 `timezone` 显示。
 
 ---
 

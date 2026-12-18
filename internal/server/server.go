@@ -172,6 +172,10 @@ func (s *Server) routes() {
 	s.webAPI("DELETE /assistant/sessions/{id}", s.deleteAssistantSession)
 	s.webAPI("POST /assistant/sessions/{id}/messages", s.assistantChat)
 
+	for _, method := range []string{"POST", "GET", "DELETE"} {
+		s.web.Handle(method+" "+MCPPath, s.handle(s.serveMCP))
+	}
+
 	s.agentAPI("POST /register", s.register)
 	s.agentAPI("POST /heartbeat", s.requireAgent(s.heartbeat))
 	s.agentAPI("GET /config", s.requireAgent(s.agentConfig))

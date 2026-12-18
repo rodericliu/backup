@@ -181,7 +181,7 @@ func (c *Client) Run(ctx context.Context, req Request, emit func(Event)) (*Resul
 		}
 		for _, call := range out.calls {
 			emit(Event{Type: EventToolCall, Call: &call})
-			call.Result, call.Error = runTool(ctx, tools[call.Name], call, req.ToolTimeout)
+			call.Result, call.Error = RunTool(ctx, tools[call.Name], call.Name, call.Arguments, req.ToolTimeout)
 			res.ToolCalls = append(res.ToolCalls, call)
 			emit(Event{Type: EventToolResult, Call: &call})
 			input = append(input, FunctionOutput(call.ID, call.Result))
@@ -190,15 +190,18 @@ func (c *Client) Run(ctx context.Context, req Request, emit func(Event)) (*Resul
 	return res, nil
 }
 
-func runTool(ctx context.Context, t *Tool, call ToolCall, timeout time.Duration) (string, bool) {
+// RunTool runs t, named name, with JSON arguments within timeout. It returns
+// the JSON result, or a JSON object with the error and true. Results too
+// large for the model are replaced by an error with a partial result.
+func RunTool(ctx context.Context, t *Tool, name, arguments string, timeout time.Duration) (string, bool) {
 	fail := func(err error) (string, bool) {
 		return string(item(map[string]string{"error": err.Error()})), true
 	}
 	if t == nil {
-		return fail(fmt.Errorf("unknown tool %q", call.Name))
+		return fail(fmt.Errorf("unknown tool %q", name))
 	}
-	args := jsontext.Value(call.Arguments)
-	if strings.TrimSpace(call.Arguments) == "" {
+	args := jsontext.Value(arguments)
+	if strings.TrimSpace(arguments) == "" {
 		args = jsontext.Value("{}")
 	}
 	if !args.IsValid() {

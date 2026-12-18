@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { isAdmin, isLocal, user } from '@/auth'
 import { adminSettingsTabs } from '@/router'
 import { datetime } from '@/format'
+import { api } from '@/api'
 import UsersPanel from './settings/UsersPanel.vue'
 import AuditPanel from './settings/AuditPanel.vue'
 import AssistantPanel from './settings/AssistantPanel.vue'
@@ -19,6 +20,17 @@ const tab = ref(allowed(route.query.tab) ? route.query.tab : defaultTab.value)
 watch(tab, (t) => router.replace({ query: { tab: t } }))
 watch(isAdmin, () => {
   if (!allowed(tab.value)) tab.value = defaultTab.value
+})
+
+// API tokens are only offered when the MCP endpoint is enabled.
+const mcp = ref(false)
+onMounted(async () => {
+  try {
+    mcp.value = (await api.get<{ mcp: boolean }>('/info')).mcp
+  } catch {
+    // keep the tab hidden
+  }
+  if (!mcp.value && tab.value === 'tokens') tab.value = defaultTab.value
 })
 
 const version = ref('')
@@ -45,7 +57,7 @@ onMounted(async () => {
         <el-tab-pane :label="$t('settings.audit')" name="audit" lazy><AuditPanel /></el-tab-pane>
         <el-tab-pane :label="$t('settings.assistant')" name="assistant" lazy><AssistantPanel /></el-tab-pane>
       </template>
-      <el-tab-pane :label="$t('settings.apiTokens')" name="tokens" lazy><ApiTokensPanel /></el-tab-pane>
+      <el-tab-pane v-if="mcp" :label="$t('settings.apiTokens')" name="tokens" lazy><ApiTokensPanel /></el-tab-pane>
       <el-tab-pane :label="$t('settings.about')" name="about" lazy>
         <el-descriptions :column="1" border class="about">
           <el-descriptions-item :label="$t('users.me')">{{ user?.username }}</el-descriptions-item>
