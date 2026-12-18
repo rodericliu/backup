@@ -212,6 +212,7 @@ cp $B/ca/ca.crt $B/nginx/backup-ca.crt
 
 listen: "127.0.0.1:8443"          # Web 管理 API，只供 pod 内的 nginx 访问
 agent_listen: "0.0.0.0:9443"      # Agent API，通过宿主机内部 IP 对外开放
+trusted_proxies: [127.0.0.1]      # pod 内的 nginx；Web 用户的真实 IP 取自 X-Forwarded-For
 
 tls:
   cert: /etc/backup-server/tls/server.crt
@@ -252,6 +253,8 @@ log:
 - `agent_listen` 使用 `0.0.0.0:9443`，供 Agent 访问。
 
 如果两者相同，Agent API 会和 Web API 共用 `8443`，Agent 就无法通过 `9443` 访问。
+
+`trusted_proxies` 列出可信的反向代理。server 只在请求来自这些地址时读取 nginx 传来的 `X-Forwarded-For`，从右往左取第一个不属于可信代理的地址作为用户 IP，客户端自己伪造的部分会被忽略。不填时，审计日志、会话和登录失败限制中的 Web 用户 IP 都是 `127.0.0.1`。Agent API 不读取这个请求头。
 
 ### 启用 Windows AD 登录（可选）
 
@@ -606,7 +609,7 @@ podman rm -f backup-server
 
 ## 注意事项
 
-- **Web 用户 IP：** server 收到的 Web 请求都来自 pod 内的 nginx。所以审计日志和会话中的 Web 用户 IP 会显示为 `127.0.0.1`。按 IP 限制登录失败的功能也会把所有 Web 用户视为同一个来源；按用户名的限制不受影响。启用 Windows AD 登录后用户更多，任何人在 15 分钟内累计输错 5 次，都会让所有人暂时无法登录。需要查看用户真实 IP 时，请查看 nginx 访问日志。Agent 直接连接 server，记录的仍然是真实 IP。
+- **Web 用户 IP：** server 收到的 Web 请求都来自 pod 内的 nginx，必须在 `server.yaml` 中设置 `trusted_proxies: [127.0.0.1]`（见第 5 步），审计日志、会话和按 IP 的登录失败限制才会使用用户真实 IP。漏配时所有 Web 用户 IP 都是 `127.0.0.1`，按 IP 的登录限制会把所有人视为同一来源：任何人在 15 分钟内累计输错 5 次，所有人都会暂时无法登录。如果 nginx 前面还有负载均衡，把它的地址也加入 `trusted_proxies`。Agent 直接连接 server，记录的始终是真实 IP。
 - **时区：** `timezone` 必须与 agent 主机一致，否则 Web 页面上的计划时间预测会出现偏差。Web 页面上的所有时间都按这个时区显示，与浏览器所在时区无关。
 - **PostgreSQL 版本：** 本文使用与 CI 相同的 `postgres:17`。如果改用 18，需要把数据目录挂载点改为 `/var/lib/postgresql`。
 - **请求大小：** nginx 的 `client_max_body_size` 为 `1m`，与 server 的 JSON 请求大小上限一致。

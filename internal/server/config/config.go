@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,10 +43,17 @@ type Config struct {
 	Assistant   AssistantConfig `yaml:"assistant"`
 	LDAP        LDAPConfig      `yaml:"ldap"`
 	MCP         MCPConfig       `yaml:"mcp"`
+
+	// TrustedProxies are the addresses or CIDRs of reverse proxies in front
+	// of Listen; the client IP of their requests is read from
+	// X-Forwarded-For. Empty trusts no proxy.
+	TrustedProxies []string `yaml:"trusted_proxies"`
 	// Timezone is used to align predicted schedules; it must match the
 	// agents' timezone. An IANA name or "Local".
 	Timezone string `yaml:"timezone"`
 
+	// Proxies are the parsed TrustedProxies.
+	Proxies []netip.Prefix `yaml:"-"`
 	// Location is the parsed Timezone.
 	Location *time.Location `yaml:"-"`
 	// Zone is the IANA name of Location, with "Local" resolved; empty when
@@ -296,6 +304,15 @@ func (c *Config) validate() error {
 	if c.AgentListen == c.Listen {
 		c.AgentListen = ""
 	}
+	c.Proxies = nil
+	for _, p := range c.TrustedProxies {
+		prefix, err := parsePrefix(p)
+		if err != nil {
+			add("trusted_proxies %q: must be an IP address or CIDR", p)
+			continue
+		}
+		c.Proxies = append(c.Proxies, prefix)
+	}
 	for name, path := range map[string]string{
 		"tls.cert":                c.TLS.Cert,
 		"tls.key":                 c.TLS.Key,
@@ -389,6 +406,23 @@ func (c *Config) validate() error {
 		c.Zone = zoneName(c.Timezone)
 	}
 	return errors.Join(errs...)
+}
+
+// parsePrefix parses a CIDR, or an IP address as a single-address prefix.
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		return p.Masked(), err
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	if a.Zone() != "" {
+		return netip.Prefix{}, errors.New("zoned address")
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
 // zoneName returns the IANA name of a time zone accepted by

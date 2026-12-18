@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,21 @@ func TestParseExample(t *testing.T) {
 	}
 	if cfg.AgentListen != "0.0.0.0:9443" || cfg.Database.Host != "pg-host" || cfg.Database.SSLMode != "require" {
 		t.Errorf("example: %+v", cfg)
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	cfg, err := Parse([]byte(`trusted_proxies: [127.0.0.1, "10.1.2.3/8", "::1"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(cfg.Proxies); got != "[127.0.0.1/32 10.0.0.0/8 ::1/128]" {
+		t.Errorf("proxies = %s", got)
+	}
+	for _, bad := range []string{"nginx", "10.0.0.0/33", "fe80::1%eth0"} {
+		if _, err := Parse([]byte(`trusted_proxies: ["` + bad + `"]`)); err == nil || !strings.Contains(err.Error(), "trusted_proxies") {
+			t.Errorf("trusted_proxies %q: err = %v", bad, err)
+		}
 	}
 }
 

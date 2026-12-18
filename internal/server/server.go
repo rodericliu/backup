@@ -213,7 +213,9 @@ func (s *Server) agentAPI(pattern string, h handlerFunc) {
 }
 
 // WebHandler serves the web UI and the management API.
-func (s *Server) WebHandler() http.Handler { return s.accessLog(securityHeaders(s.web)) }
+func (s *Server) WebHandler() http.Handler {
+	return s.forwardedFor(s.accessLog(securityHeaders(s.web)))
+}
 
 // AgentHandler serves the agent API.
 func (s *Server) AgentHandler() http.Handler { return s.accessLog(s.agent) }
