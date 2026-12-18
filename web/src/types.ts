@@ -3,6 +3,11 @@
 
 export type Duration = string
 
+// AuthConfig is the public sign-in configuration (GET /auth/config).
+export interface AuthConfig {
+  ldap: boolean
+}
+
 export type Role = 'admin' | 'user'
 export type UserSource = 'local' | 'ldap'
 

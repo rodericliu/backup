@@ -253,6 +253,69 @@ log:
 
 如果两者相同，Agent API 会和 Web API 共用 `8443`，Agent 就无法通过 `9443` 访问。
 
+### 启用 Windows AD 登录（可选）
+
+启用后，登录页仍然只有一个表单：本地账号用本地密码登录，其他用户名到 AD 认证。用户名可以写成 `jdoe`、`IDEAWISE\jdoe`，或者 UPN、邮箱。域账号首次登录时自动创建为**普通用户**（只读），管理员可以在「设置 → 用户管理」中把他改为管理员，修改立即生效。
+
+当前环境的配置（在 `server.yaml` 中加入）：
+
+```yaml
+ldap:
+  enabled: true
+  host: 10.60.1.248
+  port: 0                         # 0 = start_tls/plain 用 389，simple_tls 用 636
+  encryption: plain               # 见下文：能用 start_tls 时尽快切换
+  verify_certificates: true
+  ca_cert_file: ""
+  bind_dn: CN=LDAP Bind,CN=Users,DC=ideawise,DC=24z,DC=de   # 按实际的服务账号填写
+  bind_password_file: /etc/backup-server/ldap.password
+  base_dn: CN=Users,DC=ideawise,DC=24z,DC=de
+  uid_attribute: sAMAccountName
+  extra_filter: ""
+  timeout: 10s
+```
+
+写入服务账号密码（只需要普通域用户的读权限）：
+
+```bash
+read -rs -p 'LDAP bind password: ' LDAP_PW; echo
+printf '%s\n' "$LDAP_PW" > $B/etc/ldap.password
+unset LDAP_PW
+chmod 600 $B/etc/ldap.password
+podman unshare chown 10001:10001 $B/etc/ldap.password
+```
+
+也可以不用文件，在 `backup-server.env` 中设置 `BACKUP_LDAP_BIND_PASSWORD`（优先于文件）；如果密码中有空格或引号，用文件更稳妥。缺少服务账号密码、或者配置有误时，server 会拒绝启动；可以先用 `backup-server check` 检查。
+
+注意：
+
+- **`base_dn` 只覆盖 `CN=Users` 容器。** 放在其他 OU（例如 `OU=Staff,DC=ideawise,DC=24z,DC=de`）中的账号搜不到，登录会提示用户名或密码错误。需要覆盖整个域时，把 `base_dn` 改为 `DC=ideawise,DC=24z,DC=de`。
+- **`plain` 会明文传输域密码**，server 每次启动都会打一条 warn。只应作为过渡。
+- 已禁用的 AD 账号不能登录；在平台上被禁用的域账号，即使 AD 密码正确也不能登录。
+- 与本地账号同名的域账号（不区分大小写，例如域里也有 `admin`）不能登录，防止顶替本地管理员。
+- DC 不可达时，域账号登录返回 503「暂时无法连接 Windows AD」，本地账号不受影响，仍可登录。
+- 域账号的密码只能在 Windows AD 中修改，平台上不提供「修改密码」和「重置密码」。
+
+#### 切换到 `start_tls`
+
+先确认 DC 是否已经有可用的证书（一般由 AD 证书服务签发）。在 server 宿主机上执行：
+
+```bash
+# 1. DC 是否支持 StartTLS，以及证书的签发者和名称（Subject / SAN）
+openssl s_client -connect 10.60.1.248:389 -starttls ldap -showcerts </dev/null
+
+# 2. 用 StartTLS 搜索一个用户（-ZZ 表示 StartTLS 失败时直接报错）
+LDAPTLS_CACERT=/path/to/ad-ca.crt ldapsearch -H ldap://dc01.ideawise.24z.de -ZZ \
+  -D 'CN=LDAP Bind,CN=Users,DC=ideawise,DC=24z,DC=de' -W \
+  -b 'CN=Users,DC=ideawise,DC=24z,DC=de' \
+  '(&(objectCategory=person)(objectClass=user)(sAMAccountName=jdoe))' sAMAccountName displayName mail
+```
+
+- 第 1 步如果报 `Didn't find STARTTLS in server response` 或者没有证书，说明 DC 还没有配置 LDAP 证书，需要先在 AD 上处理。
+- 证书通常只写了 DC 的主机名，没有写 IP。切换后 `host` 要填证书中的主机名（例如 `dc01.ideawise.24z.de`，需要能在 server 容器中解析）；继续填 IP 会导致证书校验失败，server 启动时也会打 warn。
+- 证书由内部 CA 签发时，把 CA 证书放到 `$B/etc/ad-ca.crt`，设置 `ca_cert_file: /etc/backup-server/ad-ca.crt`。
+- 第 2 步能查到用户后，把 `encryption` 改为 `start_tls`，删除并重新创建 backup-server 容器（第 11 步）。
+
 ## 6. 设置文件权限
 
 backup-server 容器使用 UID/GID `10001` 运行。`master.key` 的权限必须是 `600`，否则程序会拒绝启动。
@@ -543,7 +606,7 @@ podman rm -f backup-server
 
 ## 注意事项
 
-- **Web 用户 IP：** server 收到的 Web 请求都来自 pod 内的 nginx。所以审计日志和会话中的 Web 用户 IP 会显示为 `127.0.0.1`。按 IP 限制登录失败的功能也会把所有 Web 用户视为同一个来源；按用户名的限制不受影响。需要查看用户真实 IP 时，请查看 nginx 访问日志。Agent 直接连接 server，记录的仍然是真实 IP。
+- **Web 用户 IP：** server 收到的 Web 请求都来自 pod 内的 nginx。所以审计日志和会话中的 Web 用户 IP 会显示为 `127.0.0.1`。按 IP 限制登录失败的功能也会把所有 Web 用户视为同一个来源；按用户名的限制不受影响。启用 Windows AD 登录后用户更多，任何人在 15 分钟内累计输错 5 次，都会让所有人暂时无法登录。需要查看用户真实 IP 时，请查看 nginx 访问日志。Agent 直接连接 server，记录的仍然是真实 IP。
 - **时区：** `timezone` 必须与 agent 主机一致，否则 Web 页面上的计划时间预测会出现偏差。Web 页面上的所有时间都按这个时区显示，与浏览器所在时区无关。
 - **PostgreSQL 版本：** 本文使用与 CI 相同的 `postgres:17`。如果改用 18，需要把数据目录挂载点改为 `/var/lib/postgresql`。
 - **请求大小：** nginx 的 `client_max_body_size` 为 `1m`，与 server 的 JSON 请求大小上限一致。

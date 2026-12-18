@@ -349,6 +349,7 @@
 | U-7 | server ↔ agent 全程 HTTPS，使用自签 CA；agent 通过 `server_ca` 校验 server 证书 | P0 |
 | U-9 | backup-server 提供证书生成命令：`backup-server cert init` 生成自签 CA，`backup-server cert issue --host <域名/IP>...` 签发 server 证书（含 SAN），CA 证书分发给各 agent | P0 |
 | U-8 | agent token 只在数据库中保存哈希 | P0 |
+| U-10 | Windows AD 登录（可选，默认关闭）：登录页同一个表单，本地账号走本地密码，其他用户名经 LDAP 到 AD 认证（支持 `jdoe`、`DOMAIN\jdoe`、UPN、邮箱）；域账号首次登录自动创建为普通用户，之后每次登录同步显示名、邮箱和 DN；与本地账号同名、AD 中已禁用或在平台上被禁用的账号不能登录；域账号不能在平台上修改或重置密码；凭据错误返回 401，DC 不可达返回 503，本地账号不受影响 | P1 |
 
 ### 6.8 企业微信日报（第二阶段）
 
@@ -402,7 +403,7 @@
 
 | 资源 | 操作 |
 |---|---|
-| `/auth` | 登录、登出、修改密码 |
+| `/auth` | 登录、登出、修改密码；公开的 `GET /auth/config` 返回是否启用 AD 登录 |
 | `/hosts` | 列表、详情、生成注册 token、吊销、容器列表 |
 | `/projects` | 增删改查、启停、立即执行、连接测试、推荐偏移量 |
 | `/jobs` | 列表筛选、详情、取消、查看日志 |

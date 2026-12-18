@@ -96,6 +96,18 @@ Web 右上角的“助手”可以用自然语言询问备份情况，例如“�
 
 需要 backup-server 能访问 `assistant.base_url`（默认 `https://api.openai.com/v1`），走代理时设置 `HTTPS_PROXY`。
 
+### 用户与 Windows AD 登录
+
+用户分为管理员和普通用户：普通用户只读，管理操作（立即执行、取消、项目和主机管理、注册 token、用户管理、审计日志、AI API key）只限管理员。
+
+在 `server.yaml` 的 `ldap` 段启用后（见 `deploy/server.yaml.example`），登录页的同一个表单也接受域账号（`jdoe`、`DOMAIN\jdoe`、UPN 或邮箱）：
+
+- 本地账号始终用本地密码登录；其他用户名到 AD 认证（服务账号搜索用户，再用用户 DN 和密码 bind）
+- 域账号首次登录时自动创建为普通用户（用户名为小写的 `sAMAccountName`），之后每次登录同步显示名、邮箱和 DN；由管理员在“设置 → 用户管理”中提升为管理员
+- 与本地账号同名的域账号、AD 中已禁用的账号、在平台上被禁用的账号都不能登录；域账号的密码只能在 AD 中修改
+- 凭据错误统一返回 401，DC 不可达或服务账号 bind 失败返回 503（本地账号不受影响）；沿用登录限流，日志不记录密码
+- 服务账号密码来自 `bind_password_file` 或环境变量 `BACKUP_LDAP_BIND_PASSWORD`，缺失时 server 拒绝启动；`encryption: plain` 会明文传输密码，每次启动打 warn
+
 ## 开发
 
 需要 Go 1.27+ 和 zstd（测试中假的 podman 直接在本机执行容器内命令）。
@@ -104,6 +116,15 @@ backup-server 的存储测试需要 PostgreSQL：设置 `BACKUP_TEST_DATABASE_UR
 
 ```bash
 export BACKUP_TEST_DATABASE_URL='postgres://localhost:5432/postgres?sslmode=disable'
+```
+
+Windows AD 集成测试（`internal/ldapauth` 的 `TestDirectory`）默认跳过，设置以下变量指向测试 DC 后运行。它会用错误密码尝试一次，注意 AD 的账号锁定策略：
+
+```bash
+export BACKUP_TEST_LDAP_HOST=10.60.1.248 BACKUP_TEST_LDAP_ENCRYPTION=plain   # PORT、INSECURE=1 可选
+export BACKUP_TEST_LDAP_BIND_DN='CN=LDAP Bind,CN=Users,DC=ideawise,DC=24z,DC=de' BACKUP_TEST_LDAP_BIND_PASSWORD='...'
+export BACKUP_TEST_LDAP_BASE_DN='CN=Users,DC=ideawise,DC=24z,DC=de' BACKUP_TEST_LDAP_USER=jdoe BACKUP_TEST_LDAP_PASSWORD='...'
+go test -run TestDirectory -v ./internal/ldapauth/
 ```
 
 ```bash

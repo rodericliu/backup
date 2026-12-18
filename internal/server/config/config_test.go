@@ -96,6 +96,12 @@ func TestValidate(t *testing.T) {
 		{"assistant: {enabled: true, reasoning_effort: extreme}", "reasoning_effort"},
 		{"assistant: {enabled: true, timeout: 1s}", "assistant.timeout"},
 		{"assistant: {enabled: true, max_tool_rounds: 0}", "max_tool_rounds"},
+		{"ldap: {enabled: true, bind_dn: x, base_dn: y}", "ldap: host"},
+		{"ldap: {enabled: true, host: dc, bind_dn: x, base_dn: y, encryption: ssl}", "ldap.encryption"},
+		{"ldap: {enabled: true, host: dc, bind_dn: x, base_dn: y, port: 70000}", "ldap.port"},
+		{"ldap: {enabled: true, host: dc, bind_dn: x, base_dn: y, ca_cert_file: ca.crt}", "ldap.ca_cert_file"},
+		{"ldap: {enabled: true, host: dc, bind_dn: x, base_dn: y, bind_password_file: pw}", "ldap.bind_password_file"},
+		{"ldap: {enabled: true, host: dc, bind_dn: x, base_dn: y, timeout: 0s}", "ldap.timeout"},
 	}
 	for _, tt := range tests {
 		_, err := Parse([]byte(tt.doc))
@@ -141,5 +147,45 @@ func TestAssistantAPIKey(t *testing.T) {
 	a.APIKeyFile = t.TempDir()
 	if err := a.ReadAPIKey(); err == nil {
 		t.Error("unreadable key file: no error")
+	}
+}
+
+func TestLDAP(t *testing.T) {
+	cfg, err := Parse([]byte("ldap: {enabled: false}"))
+	if err != nil || cfg.LDAP.ReadBindPassword() != nil {
+		t.Fatalf("disabled LDAP needs nothing: %v", err)
+	}
+	l := cfg.LDAP
+	if l.Encryption != "start_tls" || !l.VerifyCertificates || l.UIDAttribute != "sAMAccountName" || l.Timeout.Std() != 10*time.Second || l.Port != 0 {
+		t.Errorf("defaults = %+v", l)
+	}
+
+	file := filepath.Join(t.TempDir(), "ldap.password")
+	if err := os.WriteFile(file, []byte(" pass word \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Parse([]byte("ldap: {enabled: true, host: dc, bind_dn: x, base_dn: y, bind_password_file: " + file + "}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l = cfg.LDAP
+	if err := l.ReadBindPassword(); err != nil || l.BindPassword != " pass word " {
+		t.Errorf("password from file = %q, %v", l.BindPassword, err)
+	}
+	t.Setenv(EnvLDAPBindPassword, "from-env")
+	if err := l.ReadBindPassword(); err != nil || l.BindPassword != "from-env" {
+		t.Errorf("password from environment = %q, %v", l.BindPassword, err)
+	}
+	// A missing password stops the server.
+	t.Setenv(EnvLDAPBindPassword, "")
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"", filepath.Join(t.TempDir(), "missing"), empty} {
+		l.BindPasswordFile = f
+		if err := l.ReadBindPassword(); err == nil {
+			t.Errorf("password file %q: no error", f)
+		}
 	}
 }

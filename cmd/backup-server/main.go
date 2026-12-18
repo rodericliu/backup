@@ -164,6 +164,13 @@ func check(args []string, stdout io.Writer) error {
 	if _, err := crypto.LoadKeyFile(cfg.Secrets.MasterKeyFile); err != nil {
 		return err
 	}
+	_, warnings, err := server.NewDirectory(&cfg.LDAP)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(stdout, "warning: %s\n", w)
+	}
 	_, err = fmt.Fprintf(stdout, "configuration %s is valid\n", path)
 	return err
 }
@@ -214,7 +221,19 @@ func serve(cfg *config.Config, log *slog.Logger) error {
 	if err := st.Migrate(); err != nil {
 		return err
 	}
-	srv := server.New(server.Options{Store: st, Sealer: sealer, Config: cfg, Logger: log})
+	opts := server.Options{Store: st, Sealer: sealer, Config: cfg, Logger: log}
+	dir, warnings, err := server.NewDirectory(&cfg.LDAP)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		log.Warn(w)
+	}
+	if dir != nil {
+		opts.Directory = dir
+		log.Info("Windows AD login enabled", "addr", dir.Addr(), "encryption", cfg.LDAP.Encryption)
+	}
+	srv := server.New(opts)
 	if err := srv.Bootstrap(ctx); err != nil {
 		return err
 	}

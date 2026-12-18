@@ -109,6 +109,9 @@ export default {
     submit: '登录',
     submitting: '正在登录…',
     footer: '首次登录或密码被重置后需先修改密码',
+    ldapHint: '可以使用域账号登录：用户名、DOMAIN\\用户名或邮箱，密码为域密码。',
+    ldapFooter: '本地账号首次登录或密码被重置后需先修改密码；域账号的密码在 Windows AD 中修改',
+    directoryUnavailable: '暂时无法连接 Windows AD，请稍后再试；本地账号仍可登录',
   },
   password: {
     title: '修改密码',

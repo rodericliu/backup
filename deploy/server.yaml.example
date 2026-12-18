@@ -37,6 +37,20 @@ assistant:                      # read-only AI assistant (OpenAI Responses API);
   timeout: 3m                   # per model request
   max_tool_rounds: 8            # model requests per answer
 
+ldap:                           # Windows AD sign-in; first-time domain users become read-only users
+  enabled: false
+  host: dc01.corp.example.com   # with TLS, the name in the DC certificate (not an IP)
+  port: 0                       # 0 = 389 for start_tls/plain, 636 for simple_tls
+  encryption: start_tls         # start_tls / simple_tls / plain (cleartext passwords; warned at startup)
+  verify_certificates: true
+  ca_cert_file: ""              # internal CA of the DC certificate; optional
+  bind_dn: CN=LDAP Bind,CN=Users,DC=corp,DC=example,DC=com   # service account; reading users is enough
+  bind_password_file: /etc/backup-server/ldap.password       # chmod 600; or BACKUP_LDAP_BIND_PASSWORD
+  base_dn: DC=corp,DC=example,DC=com   # users outside it cannot sign in
+  uid_attribute: sAMAccountName # matched by login names without "@"; with "@" UPN or mail
+  extra_filter: ""              # ANDed into the user search, e.g. "(memberOf=CN=DBA,OU=Groups,DC=corp,DC=example,DC=com)"
+  timeout: 10s                  # connect and per operation
+
 log:
   level: info
   dir: /var/log/backup-server

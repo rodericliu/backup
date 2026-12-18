@@ -163,6 +163,12 @@ func (s *Store) SetUserAccess(ctx context.Context, id int64, a UserAccess) error
 	})
 }
 
+// SetDirectoryAttributes updates the attributes a directory user gets from
+// Windows AD at every login.
+func (s *Store) SetDirectoryAttributes(ctx context.Context, id int64, displayName, email, dn string) error {
+	return s.exec1(ctx, "UPDATE users SET display_name = $2, email = $3, ldap_dn = $4 WHERE id = $1", id, displayName, email, dn)
+}
+
 // TouchLogin records a successful login.
 func (s *Store) TouchLogin(ctx context.Context, id int64, at time.Time) error {
 	return s.exec1(ctx, "UPDATE users SET last_login_at = $2 WHERE id = $1", id, at)
