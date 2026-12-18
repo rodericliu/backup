@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage } from '@/api'
+import { isAdmin } from '@/auth'
 import { useEvents } from '@/composables/events'
 import { commandStatusText, waitCommand } from '@/composables/command'
 import { bytes, chainStatusText, datetime, errorCodeText, goDuration, jobDuration, rate, statusText, triggerText, typeText } from '@/format'
@@ -160,9 +161,9 @@ watch(
     <div v-loading="loading">
       <template v-if="job">
         <div class="actions">
-          <el-button v-if="running" type="danger" plain @click="cancel">{{ $t('jobDrawer.cancel') }}</el-button>
+          <el-button v-if="running && isAdmin" type="danger" plain @click="cancel">{{ $t('jobDrawer.cancel') }}</el-button>
           <el-button v-if="restorable" type="primary" @click="emit('restore', job.id)">{{ $t('jobDrawer.restoreGuide') }}</el-button>
-          <el-button v-if="job.path" :loading="logLoading" @click="showLog">{{ job.log_uploaded_at ? $t('jobDrawer.viewLog') : $t('jobDrawer.fetchLog') }}</el-button>
+          <el-button v-if="job.path && (isAdmin || job.log_uploaded_at)" :loading="logLoading" @click="showLog">{{ job.log_uploaded_at ? $t('jobDrawer.viewLog') : $t('jobDrawer.fetchLog') }}</el-button>
           <el-button v-if="assistantEnabled" :icon="ChatDotRound" @click="askAssistant">{{ $t('jobDrawer.ask') }}</el-button>
         </div>
 

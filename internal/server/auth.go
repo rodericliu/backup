@@ -64,7 +64,7 @@ func (s *Server) bootstrap(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	u := &store.User{Username: s.cfg.Auth.BootstrapAdmin, PasswordHash: hash, MustChangePassword: true}
+	u := &store.User{Username: s.cfg.Auth.BootstrapAdmin, PasswordHash: hash, Role: store.UserRoleAdmin, MustChangePassword: true}
 	if err := s.store.CreateUser(ctx, u); err != nil {
 		return "", err
 	}
@@ -222,6 +222,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	u := currentUser(r)
+	if u.Source != store.SourceLocal {
+		return errDirectoryPassword
+	}
 	if !crypto.CheckPassword(u.PasswordHash, req.OldPassword) {
 		return newError(http.StatusBadRequest, "INVALID_CREDENTIALS", "the current password is wrong")
 	}
@@ -259,6 +262,21 @@ func (s *Server) setPassword(ctx context.Context, userID int64, password string,
 		return err
 	}
 	return s.store.SetPassword(ctx, userID, hash, mustChange)
+}
+
+// errDirectoryPassword rejects password changes of directory users, whose
+// passwords are managed in Windows AD.
+var errDirectoryPassword = newError(http.StatusForbidden, "DIRECTORY_USER", "the password of a directory user is managed in Windows AD")
+
+// requireAdmin rejects users that are not administrators (PRD U-4). The role
+// is read with the session on every request, so changes apply at once.
+func requireAdmin(next handlerFunc) handlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if !currentUser(r).IsAdmin() {
+			return newError(http.StatusForbidden, "FORBIDDEN", "administrators only")
+		}
+		return next(w, r)
+	}
 }
 
 // requireUser authenticates the session cookie. Users that must change

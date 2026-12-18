@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { user } from '@/auth'
+import { isAdmin, isLocal, user } from '@/auth'
+import { adminSettingsTabs } from '@/router'
 import { datetime } from '@/format'
 import UsersPanel from './settings/UsersPanel.vue'
 import AuditPanel from './settings/AuditPanel.vue'
@@ -10,8 +11,14 @@ import PageHeader from '@/components/PageHeader.vue'
 
 const route = useRoute()
 const router = useRouter()
-const tab = ref(typeof route.query.tab === 'string' ? route.query.tab : 'users')
+// Users only see the account tab (PRD U-4).
+const defaultTab = computed(() => (isAdmin.value ? 'users' : 'about'))
+const allowed = (tab: unknown): tab is string => typeof tab === 'string' && (isAdmin.value || !adminSettingsTabs.includes(tab))
+const tab = ref(allowed(route.query.tab) ? route.query.tab : defaultTab.value)
 watch(tab, (t) => router.replace({ query: { tab: t } }))
+watch(isAdmin, () => {
+  if (!allowed(tab.value)) tab.value = defaultTab.value
+})
 
 const version = ref('')
 onMounted(async () => {
@@ -26,16 +33,28 @@ onMounted(async () => {
 
 <template>
   <div class="bk-page">
-    <PageHeader :title="$t('nav.settings')" :eyebrow="$t('settings.eyebrow')" :description="$t('settings.description')" />
+    <PageHeader
+      :title="$t('nav.settings')"
+      :eyebrow="$t('settings.eyebrow')"
+      :description="isAdmin ? $t('settings.description') : $t('settings.descriptionUser')"
+    />
     <el-tabs v-model="tab">
-      <el-tab-pane :label="$t('settings.users')" name="users" lazy><UsersPanel /></el-tab-pane>
-      <el-tab-pane :label="$t('settings.audit')" name="audit" lazy><AuditPanel /></el-tab-pane>
-      <el-tab-pane :label="$t('settings.assistant')" name="assistant" lazy><AssistantPanel /></el-tab-pane>
+      <template v-if="isAdmin">
+        <el-tab-pane :label="$t('settings.users')" name="users" lazy><UsersPanel /></el-tab-pane>
+        <el-tab-pane :label="$t('settings.audit')" name="audit" lazy><AuditPanel /></el-tab-pane>
+        <el-tab-pane :label="$t('settings.assistant')" name="assistant" lazy><AssistantPanel /></el-tab-pane>
+      </template>
       <el-tab-pane :label="$t('settings.about')" name="about" lazy>
         <el-descriptions :column="1" border class="about">
           <el-descriptions-item :label="$t('users.me')">{{ user?.username }}</el-descriptions-item>
+          <el-descriptions-item v-if="user?.display_name" :label="$t('users.displayName')">{{ user.display_name }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('users.role')">{{ isAdmin ? $t('users.roles.admin') : $t('users.roles.user') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('users.source')">{{ isLocal ? $t('users.sources.local') : $t('users.sources.ldap') }}</el-descriptions-item>
           <el-descriptions-item :label="$t('users.lastLogin')">{{ datetime(user?.last_login_at) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('login.password')"><router-link :to="{ name: 'password' }">{{ $t('password.title') }}</router-link></el-descriptions-item>
+          <el-descriptions-item :label="$t('login.password')">
+            <router-link v-if="isLocal" :to="{ name: 'password' }">{{ $t('password.title') }}</router-link>
+            <span v-else class="muted">{{ $t('users.ldapPassword') }}</span>
+          </el-descriptions-item>
           <el-descriptions-item :label="$t('settings.version')">{{ version }}</el-descriptions-item>
           <el-descriptions-item :label="$t('settings.wecom')">{{ $t('settings.wecomLater') }}</el-descriptions-item>
         </el-descriptions>

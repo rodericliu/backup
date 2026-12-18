@@ -20,6 +20,7 @@ const (
 	auditUserDisable       = "user_disable"
 	auditUserEnable        = "user_enable"
 	auditUserResetPassword = "user_reset_password"
+	auditUserRoleChange    = "user_role_change"
 )
 
 // audit records an action of user (nil for anonymous requests). Failures to

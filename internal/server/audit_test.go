@@ -15,7 +15,7 @@ func TestAuditLogs(t *testing.T) {
 	admin := e.admin()
 	do(t, e.browser(), "POST", e.api("/auth/login"), loginRequest{"admin", "wrong-password"}, nil)
 	var bob store.User
-	do(t, admin, "POST", e.api("/users"), createUserRequest{"bob", "bob-initial-1"}, &bob)
+	do(t, admin, "POST", e.api("/users"), createUserRequest{Username: "bob", Password: "bob-initial-1"}, &bob)
 	disabled := true
 	do(t, admin, "PATCH", e.api("/users/"+itoa(bob.ID)), updateUserRequest{Disabled: &disabled}, nil)
 	do(t, admin, "POST", e.api("/users/"+itoa(bob.ID)+"/password"), resetPasswordRequest{"bob-temporary-2"}, nil)

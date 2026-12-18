@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { api, errorMessage } from '@/api'
+import { isAdmin } from '@/auth'
 import { commandStatusText, waitCommand } from '@/composables/command'
 import { goDuration, parseDuration, typeText } from '@/format'
 import type { Command, Host, JobType, Project, ProjectConfig, Tier } from '@/types'
@@ -26,7 +27,8 @@ async function load() {
       api.get<Project[]>('/projects', { include_deleted: showDeleted.value || undefined }),
       api.get<Host[]>('/hosts'),
     ])
-    templates.value ??= await api.get<Record<Tier, ProjectConfig>>('/project-templates')
+    // Templates are only needed to create projects, which administrators do.
+    if (isAdmin.value) templates.value ??= await api.get<Record<Tier, ProjectConfig>>('/project-templates')
   } catch (e) {
     ElMessage.error(errorMessage(e))
   } finally {
@@ -132,7 +134,7 @@ function schedule(p: Project) {
     <PageHeader :title="$t('nav.projects')" :eyebrow="$t('nav.backup')" :description="$t('projects.description')">
       <template #actions>
         <el-button :icon="Refresh" @click="load">{{ $t('common.refresh') }}</el-button>
-        <el-button type="primary" :icon="Plus" :disabled="!hosts.length" @click="create">{{ $t('projects.add') }}</el-button>
+        <el-button v-if="isAdmin" type="primary" :icon="Plus" :disabled="!hosts.length" @click="create">{{ $t('projects.add') }}</el-button>
       </template>
     </PageHeader>
 
@@ -171,13 +173,13 @@ function schedule(p: Project) {
       </el-table-column>
       <el-table-column :label="$t('projects.enabledCol')" width="80">
         <template #default="{ row }">
-          <el-switch :model-value="!row.disabled" :disabled="!!row.deleted_at" size="small" @change="(v: string | number | boolean) => toggle(row, v as boolean)" />
+          <el-switch :model-value="!row.disabled" :disabled="!isAdmin || !!row.deleted_at" size="small" @change="(v: string | number | boolean) => toggle(row, v as boolean)" />
         </template>
       </el-table-column>
-      <el-table-column :label="$t('projects.actions')" width="280" fixed="right">
+      <el-table-column :label="$t('projects.actions')" :width="isAdmin ? 280 : 110" fixed="right">
         <template #default="{ row }">
           <template v-if="!row.deleted_at">
-            <el-dropdown trigger="click" class="run" @command="(type: JobType) => run(row, type)">
+            <el-dropdown v-if="isAdmin" trigger="click" class="run" @command="(type: JobType) => run(row, type)">
               <el-button link type="primary">{{ $t('projects.runNow') }}</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -186,9 +188,9 @@ function schedule(p: Project) {
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <el-button link type="primary" @click="edit(row)">{{ $t('common.edit') }}</el-button>
+            <el-button v-if="isAdmin" link type="primary" @click="edit(row)">{{ $t('common.edit') }}</el-button>
             <el-button link type="primary" @click="router.push({ name: 'jobs', query: { project_id: row.id, tab: 'chains' } })">{{ $t('job.chain') }}</el-button>
-            <el-button link type="danger" @click="askDelete(row)">{{ $t('common.delete') }}</el-button>
+            <el-button v-if="isAdmin" link type="danger" @click="askDelete(row)">{{ $t('common.delete') }}</el-button>
           </template>
           <span v-else class="muted">{{ row.delete_policy === 'purge' ? $t('projects.filesPurged') : $t('projects.filesKept') }}{{ row.purged_at ? $t('common.paren', { s: $t('projects.purged') }) : '' }}</span>
         </template>
