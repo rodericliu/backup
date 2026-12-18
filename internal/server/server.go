@@ -200,7 +200,7 @@ func (s *Server) routes() {
 		task{"delete expired sessions", s.deleteExpiredSessions},
 		task{"expire commands", s.expireCommands},
 		task{"purge deleted projects", s.purgeDeleted},
-		task{"WeCom daily report", s.notifyWecom},
+		task{"WeCom report and alerts", s.notifyWecom},
 	)
 }
 

@@ -8,7 +8,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
+	"github.com/rodericliu/backup/internal/api"
 	"github.com/rodericliu/backup/internal/store"
 )
 
@@ -108,11 +110,11 @@ func TestWecomSettings(t *testing.T) {
 		t.Errorf("test without a webhook = %d", code)
 	}
 
-	body := wecomRequest{Webhook: f.webhook(), WebURL: "https://bup.example.com/", Report: true, ReportTime: "8:30"}
+	body := wecomRequest{Webhook: f.webhook(), WebURL: "https://bup.example.com/", Report: true, ReportTime: "8:30", Alerts: true}
 	if code := do(t, admin, "PUT", e.api("/settings/wecom"), body, &ws); code != http.StatusOK {
 		t.Fatalf("PUT = %d", code)
 	}
-	if !ws.Configured || ws.WebURL != "https://bup.example.com" || ws.ReportTime != "08:30" || !ws.Report ||
+	if !ws.Configured || ws.WebURL != "https://bup.example.com" || ws.ReportTime != "08:30" || !ws.Report || !ws.Alerts ||
 		ws.UpdatedBy != "admin" || !strings.HasSuffix(ws.Hint, "…9d8b") || !ws.NextReport.Equal(time.Date(2026, 10, 29, 8, 30, 0, 0, time.UTC)) {
 		t.Errorf("saved = %+v", ws)
 	}
@@ -127,7 +129,7 @@ func TestWecomSettings(t *testing.T) {
 
 	// Without a new webhook the saved one is kept and tested.
 	if code := do(t, admin, "PUT", e.api("/settings/wecom"), wecomRequest{WebURL: "https://bup.example.com", ReportTime: "10:00"}, &ws); code != http.StatusOK ||
-		!ws.Configured || ws.Report {
+		!ws.Configured || ws.Report || ws.Alerts {
 		t.Errorf("PUT without webhook = %d %+v", code, ws)
 	}
 	res = WecomResult{}
@@ -202,6 +204,148 @@ func TestWecomReport(t *testing.T) {
 	do(t, admin, "POST", e.api("/settings/wecom/report"), nil, &res)
 	if msgs := f.take(); !res.OK || len(msgs) != 1 || !strings.Contains(msgs[0], "备份日报") {
 		t.Errorf("report now = %+v, %q", res, msgs)
+	}
+}
+
+func TestWecomAlerts(t *testing.T) {
+	e := newTestEnv(t)
+	admin := e.admin()
+	token, hostID := e.setupHost(admin)
+	for _, name := range []string{"gays", "poppen"} {
+		do(t, admin, "POST", e.api("/projects"), projectBody(hostID, name, name+"_maindb_slave", nil), nil)
+	}
+	if _, err := e.storePool(t).Exec(t.Context(), "UPDATE projects SET created_at = $1", e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	report := func(project string, st api.JobStatus, msg string) api.Job {
+		t.Helper()
+		now := e.clock.Now()
+		j := api.Job{ID: uuid.NewV7(), Project: project, Type: api.JobFull, Trigger: api.TriggerSchedule, Status: st,
+			ScheduledAt: now.Add(-time.Hour), StartedAt: now.Add(-time.Hour), FinishedAt: now}
+		if st == api.StatusFailed {
+			j.ErrorCode, j.ErrorMessage = api.ErrXtrabackup, msg
+		}
+		if code := e.agentDo(token, "PUT", "/jobs/"+j.ID.String(), j, nil); code != http.StatusNoContent {
+			t.Fatalf("put job = %d", code)
+		}
+		return j
+	}
+	report("gays", api.StatusFailed, "before alerts were enabled")
+
+	f := newFakeWecom(t)
+	do(t, admin, "PUT", e.api("/settings/wecom"), wecomRequest{Webhook: f.webhook(), WebURL: "https://bup.example.com", Alerts: true}, nil)
+	if msgs := e.notify(f); len(msgs) != 0 {
+		t.Fatalf("alerts without new problems: %q", msgs)
+	}
+
+	// A failed job is alerted once; a failed delivery is retried.
+	bad := report("gays", api.StatusFailed, "xtrabackup exited 1:\n--password=hunter2 <tag> *bold*")
+	f.setFail(true)
+	if err := e.srv.notifyWecom(t.Context()); err == nil || !strings.Contains(err.Error(), "93000") {
+		t.Errorf("failed delivery: err = %v", err)
+	}
+	var ws WecomSettings
+	do(t, admin, "GET", e.api("/settings/wecom"), nil, &ws)
+	if !strings.Contains(ws.LastError, "93000") || strings.Contains(ws.LastError, wecomKey) {
+		t.Errorf("last error = %q", ws.LastError)
+	}
+	f.setFail(false)
+	ws = WecomSettings{}
+	msgs := e.notify(f)
+	if len(msgs) != 1 {
+		t.Fatalf("failure alerts = %q", msgs)
+	}
+	for _, want := range []string{"备份告警", "**任务失败**", "gays（backup-esh-01）全量", "xtrabackup 失败：xtrabackup exited 1: --password=[REDACTED] ‹tag› ·bold·",
+		"[详情](https://bup.example.com/jobs?id=" + bad.ID.String() + ")"} {
+		if !strings.Contains(msgs[0], want) {
+			t.Errorf("alert lacks %q:\n%s", want, msgs[0])
+		}
+	}
+	if strings.Contains(msgs[0], "hunter2") || strings.Contains(msgs[0], "before alerts") {
+		t.Errorf("alert = %s", msgs[0])
+	}
+	do(t, admin, "GET", e.api("/settings/wecom"), nil, &ws)
+	if ws.LastError != "" || !ws.LastAlertAt.Equal(e.clock.Now()) {
+		t.Errorf("after the alert: %+v", ws)
+	}
+	// A replay of the failed job is not alerted again.
+	e.agentDo(token, "PUT", "/jobs/"+bad.ID.String(), bad, nil)
+	if msgs := e.notify(f); len(msgs) != 0 {
+		t.Errorf("alerted twice: %q", msgs)
+	}
+
+	// Hosts are alerted after 5 minutes without heartbeat, and when back.
+	e.clock.Add(4 * time.Minute)
+	if msgs := e.notify(f); len(msgs) != 0 {
+		t.Errorf("offline alert too early: %q", msgs)
+	}
+	e.clock.Add(2 * time.Minute)
+	if msgs := e.notify(f); len(msgs) != 1 || !strings.Contains(msgs[0], "**主机离线**\n> backup-esh-01 最后心跳 10-28 12:00") {
+		t.Errorf("offline alert = %q", msgs)
+	}
+	if msgs := e.notify(f); len(msgs) != 0 {
+		t.Errorf("offline alerted twice: %q", msgs)
+	}
+	e.agentDo(token, "POST", "/heartbeat", sampleHeartbeat(), nil)
+	if msgs := e.notify(f); len(msgs) != 1 || !strings.Contains(msgs[0], "备份恢复通知") || !strings.Contains(msgs[0], "**主机恢复在线**\n> backup-esh-01") {
+		t.Errorf("online alert = %q", msgs)
+	}
+
+	// Projects without success for two full periods (4h each), and when they
+	// recover. Paused hosts are not alerted.
+	e.clock.Add(9 * time.Hour)
+	e.agentDo(token, "POST", "/heartbeat", sampleHeartbeat(), nil)
+	msgs = e.notify(f)
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "**项目超过 2 个全量周期无成功备份**\n> gays（backup-esh-01）最近成功 无\n> poppen（backup-esh-01）最近成功 无") {
+		t.Errorf("stale alert = %q", msgs)
+	}
+	report("gays", api.StatusSuccess, "")
+	paused := true
+	admin = e.login("admin", "admin-password-1")
+	do(t, admin, "PATCH", e.api("/hosts/"+itoa(hostID)), updateHostRequest{Paused: &paused}, nil)
+	msgs = e.notify(f)
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "**项目已恢复备份**\n> gays（backup-esh-01）最近成功 10-28 21:06") || strings.Contains(msgs[0], "poppen") {
+		t.Errorf("recovery alert = %q", msgs)
+	}
+
+	// Turning alerts off and on again only alerts what happens afterwards.
+	do(t, admin, "PUT", e.api("/settings/wecom"), wecomRequest{}, nil)
+	report("poppen", api.StatusFailed, "while alerts were off")
+	if msgs := e.notify(f); len(msgs) != 0 {
+		t.Errorf("alerts while off: %q", msgs)
+	}
+	do(t, admin, "PUT", e.api("/settings/wecom"), wecomRequest{Alerts: true}, nil)
+	if msgs := e.notify(f); len(msgs) != 0 {
+		t.Errorf("alerts after turning them on: %q", msgs)
+	}
+}
+
+func TestWecomAlertSplit(t *testing.T) {
+	e := newTestEnv(t)
+	admin := e.admin()
+	token, hostID := e.setupHost(admin)
+	do(t, admin, "POST", e.api("/projects"), projectBody(hostID, "gays", "gays_maindb_slave", nil), nil)
+	f := newFakeWecom(t)
+	do(t, admin, "PUT", e.api("/settings/wecom"), wecomRequest{Webhook: f.webhook(), WebURL: "https://bup.example.com", Alerts: true}, nil)
+	now := e.clock.Now()
+	for i := range maxAlertJobs {
+		j := api.Job{ID: uuid.NewV7(), Project: "gays", Type: api.JobIncr, Trigger: api.TriggerSchedule, Status: api.StatusFailed,
+			ScheduledAt: now.Add(time.Duration(i-maxAlertJobs) * time.Minute), FinishedAt: now,
+			ErrorCode: api.ErrXtrabackup, ErrorMessage: strings.Repeat("备份失败的详细原因", 20)}
+		e.agentDo(token, "PUT", "/jobs/"+j.ID.String(), j, nil)
+	}
+	// Failed jobs that do not fit into one message follow in the next ones.
+	total := 0
+	for range 5 {
+		for _, m := range e.notify(f) {
+			if len(m) > wecomMaxBytes || strings.Contains(m, "已截断") {
+				t.Errorf("alert of %d bytes:\n%s", len(m), m)
+			}
+			total += strings.Count(m, "[详情]")
+		}
+	}
+	if total != maxAlertJobs {
+		t.Errorf("%d failed jobs alerted, want %d", total, maxAlertJobs)
 	}
 }
 

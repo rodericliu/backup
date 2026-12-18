@@ -357,11 +357,11 @@
 
 | 编号 | 需求 | 优先级 |
 |---|---|---|
-| W-1 | 管理员在设置页配置企业微信机器人 webhook 地址、平台地址（消息中的链接）与发送时间（默认每日 09:00，按 `timezone`），日报可以关闭；webhook 地址用 master.key 加密保存在 `settings` 表，页面只显示末 4 位，修改和删除记审计 | P2 |
+| W-1 | 管理员在设置页配置企业微信机器人 webhook 地址、平台地址（消息中的链接）与发送时间（默认每日 09:00，按 `timezone`），日报和告警可分别开关；webhook 地址用 master.key 加密保存在 `settings` 表，页面只显示末 4 位，修改和删除记审计 | P2 |
 | W-2 | 日报内容：统计周期（发送时刻之前 24 小时）；按主机汇总在线状态和磁盘使用；按项目汇总成功、失败、跳过数；最近一次成功时间；总备份量；失败明细（时间、项目、原因）。server 在发送时刻停机时，恢复后只补发最近一份 | P2 |
 | W-3 | 使用 markdown 消息格式；超过 4096 字节时截断并附 Web 链接；主机上报的错误信息先屏蔽密码和 token | P2 |
 | W-4 | 支持“发送测试消息”（可测试尚未保存的地址）和“立即发送日报” | P2 |
-| W-5 | 实时告警（任务失败、主机离线、项目长时间无成功备份）推送企业微信 | P2 |
+| W-5 | 实时告警推送企业微信，每分钟检查，同一次检查的事件合并成一条：任务失败（每个任务只发一次，只告警开启之后的失败）、主机超过 5 分钟无心跳、启用的项目超过 2 个全量周期无成功备份（暂停调度的主机除外）；主机和项目恢复时发送恢复通知；发送失败下一分钟重试 | P2 |
 
 ---
 
@@ -375,7 +375,7 @@
 | `api_tokens` | id、user_id、note、token_hash、created_at、expires_at、last_used_at、revoked_at |
 | `hosts` | id、name、hostname、ip、token_hash、agent_version、status、last_heartbeat_at、backup_root、metrics(jsonb：磁盘、bitmap)、containers(jsonb)、revoked_at、created_at |
 | `projects` | id、host_id、name、container、tier、full_interval、incr_interval、offset、incr_mode、retention_days、lag_threshold、parallel、throttle、timeout、retry_count、retry_interval、enabled、mysql_user、mysql_password_enc、config_version、deleted_at、created_at、updated_at |
-| `jobs` | id、host_id、project_id、type(full/incr)、chain_id、base_job_id、trigger(schedule/manual/retry)、status、scheduled_at、started_at、finished_at、compressed_size、from_lsn、to_lsn、slave_info(jsonb)、used_bitmap、error_code、error_message、log_tail、path |
+| `jobs` | id、host_id、project_id、type(full/incr)、chain_id、base_job_id、trigger(schedule/manual/retry)、status、scheduled_at、started_at、finished_at、compressed_size、from_lsn、to_lsn、slave_info(jsonb)、used_bitmap、error_code、error_message、log_tail、path、alerted_at（失败告警已发送） |
 | `chains` | id、project_id、full_job_id、started_at、last_job_at、status、deleted_at |
 | `job_events` | id、job_id、ts、type、payload(jsonb) |
 | `agent_commands` | id、host_id、type、payload(jsonb)、status、created_by、created_at、acked_at、finished_at、result(jsonb) |
