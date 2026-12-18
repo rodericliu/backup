@@ -8,6 +8,7 @@ import { api } from '@/api'
 import UsersPanel from './settings/UsersPanel.vue'
 import AuditPanel from './settings/AuditPanel.vue'
 import AssistantPanel from './settings/AssistantPanel.vue'
+import WecomPanel from './settings/WecomPanel.vue'
 import ApiTokensPanel from './settings/ApiTokensPanel.vue'
 import PageHeader from '@/components/PageHeader.vue'
 
@@ -56,6 +57,7 @@ onMounted(async () => {
         <el-tab-pane :label="$t('settings.users')" name="users" lazy><UsersPanel /></el-tab-pane>
         <el-tab-pane :label="$t('settings.audit')" name="audit" lazy><AuditPanel /></el-tab-pane>
         <el-tab-pane :label="$t('settings.assistant')" name="assistant" lazy><AssistantPanel /></el-tab-pane>
+        <el-tab-pane :label="$t('settings.wecom')" name="wecom" lazy><WecomPanel /></el-tab-pane>
       </template>
       <el-tab-pane v-if="mcp" :label="$t('settings.apiTokens')" name="tokens" lazy><ApiTokensPanel /></el-tab-pane>
       <el-tab-pane :label="$t('settings.about')" name="about" lazy>
@@ -70,7 +72,6 @@ onMounted(async () => {
             <span v-else class="muted">{{ $t('users.ldapPassword') }}</span>
           </el-descriptions-item>
           <el-descriptions-item :label="$t('settings.version')">{{ version }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('settings.wecom')">{{ $t('settings.wecomLater') }}</el-descriptions-item>
         </el-descriptions>
       </el-tab-pane>
     </el-tabs>

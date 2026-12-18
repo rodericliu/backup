@@ -36,6 +36,8 @@ const actions = [
   'job_cancel',
   'assistant_key_update',
   'assistant_key_delete',
+  'wecom_update',
+  'wecom_delete',
 ]
 const actionText = keyed('audit.actions')
 const targets = ['user', 'host', 'project', 'job', 'register_token', 'api_token', 'setting']

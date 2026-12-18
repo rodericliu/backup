@@ -140,9 +140,18 @@ claude mcp add --transport http backup https://bup.ideawisegroup.com/mcp \
 - token 过期、被吊销或所属用户被禁用时返回 401；token 不能访问其他 Web API。数据库只保存 token 的哈希，生成和吊销记入审计日志，每次调用不记审计（server 日志记录用户和工具名）
 - 实现为无状态的 Streamable HTTP（协议版本 2025-03-26 至 2025-11-25）：每个请求一条 JSON-RPC 消息，直接返回 `application/json`，不使用会话和 SSE
 
+### 企业微信日报
+
+在企业微信群中添加“群机器人”，把 webhook 地址填到 Web 的“设置 → 企业微信”中（只限管理员），可以先“发送测试消息”。保存后立即生效，无需重启。
+
+- **每日日报**（默认每天 09:00，按 `server.yaml` 的 `timezone`）：统计发送时刻之前 24 小时完成的任务，包括各主机的在线状态和磁盘使用、各项目的成功 / 失败 / 跳过数和最近成功时间、总备份量、失败明细。server 在发送时刻停机时，恢复后只补发最近一份。“立即发送日报”发送最近 24 小时的日报
+- 消息使用企业微信 markdown 格式，超过 4096 字节时截断。填写“平台地址”后，消息中会附上平台和任务详情的链接。错误信息中的密码和 token 会先屏蔽
+- webhook 地址中的 key 用 `master.key` 加密后保存在 `settings` 表中，页面只显示末 4 位；修改和删除都记入审计日志
+- 需要 backup-server 能访问 `qyapi.weixin.qq.com`，走代理时设置 `HTTPS_PROXY`
+
 ### 用户与 Windows AD 登录
 
-用户分为管理员和普通用户：普通用户只读，管理操作（立即执行、取消、项目和主机管理、注册 token、用户管理、审计日志、AI API key）只限管理员。
+用户分为管理员和普通用户：普通用户只读，管理操作（立即执行、取消、项目和主机管理、注册 token、用户管理、审计日志、AI API key、企业微信设置）只限管理员。
 
 在 `server.yaml` 的 `ldap` 段启用后（见 `deploy/server.yaml.example`），登录页的同一个表单也接受域账号（`jdoe`、`DOMAIN\jdoe`、UPN 或邮箱）：
 
