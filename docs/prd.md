@@ -350,6 +350,7 @@
 | U-9 | backup-server 提供证书生成命令：`backup-server cert init` 生成自签 CA，`backup-server cert issue --host <域名/IP>...` 签发 server 证书（含 SAN），CA 证书分发给各 agent | P0 |
 | U-8 | agent token 只在数据库中保存哈希 | P0 |
 | U-10 | Windows AD 登录（可选，默认关闭）：登录页同一个表单，本地账号走本地密码，其他用户名经 LDAP 到 AD 认证（支持 `jdoe`、`DOMAIN\jdoe`、UPN、邮箱）；域账号首次登录自动创建为普通用户，之后每次登录同步显示名、邮箱和 DN；与本地账号同名、AD 中已禁用或在平台上被禁用的账号不能登录；域账号不能在平台上修改或重置密码；凭据错误返回 401，DC 不可达返回 503，本地账号不受影响 | P1 |
+| U-11 | 个人 API token：所有用户都可以在设置页生成自己的 token（前缀 `bk_`，需填写备注，有效期 30 天 / 90 天 / 1 年），明文只在生成时显示一次，数据库只保存哈希；列表显示备注、创建时间、过期时间、最后使用时间，可随时吊销。普通用户只能查看和吊销自己的 token，管理员可以查看和吊销所有人的。token 只用于 MCP 接口（`Authorization: Bearer`），不能访问其他 Web API；过期、被吊销或所属用户被禁用时返回 401。生成和吊销记审计，每次调用不记 | P1 |
 
 ### 6.8 企业微信日报（第二阶段）
 
@@ -370,6 +371,7 @@
 | `users` | id、username、password_hash（域账号为空）、role(admin/user)、source(local/ldap)、display_name、email、ldap_dn、must_change_password、disabled、last_login_at、created_at |
 | `sessions` | id、user_id、expires_at、ip、user_agent |
 | `register_tokens` | id、token_hash、expires_at、used_at、created_by |
+| `api_tokens` | id、user_id、note、token_hash、created_at、expires_at、last_used_at、revoked_at |
 | `hosts` | id、name、hostname、ip、token_hash、agent_version、status、last_heartbeat_at、backup_root、metrics(jsonb：磁盘、bitmap)、containers(jsonb)、revoked_at、created_at |
 | `projects` | id、host_id、name、container、tier、full_interval、incr_interval、offset、incr_mode、retention_days、lag_threshold、parallel、throttle、timeout、retry_count、retry_interval、enabled、mysql_user、mysql_password_enc、config_version、deleted_at、created_at、updated_at |
 | `jobs` | id、host_id、project_id、type(full/incr)、chain_id、base_job_id、trigger(schedule/manual/retry)、status、scheduled_at、started_at、finished_at、compressed_size、from_lsn、to_lsn、slave_info(jsonb)、used_bitmap、error_code、error_message、log_tail、path |
@@ -414,6 +416,7 @@
 | `/settings` | 全局设置（含企业微信） |
 | `/audit-logs` | 审计查询（只限管理员） |
 | `/users` | 用户管理（只限管理员） |
+| `/api-tokens` | 个人 API token：列表、生成、吊销（普通用户只限自己的） |
 
 ---
 

@@ -114,6 +114,12 @@ func (e *testEnv) api(path string) string { return e.web.URL + WebAPIPrefix + pa
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvLogger(t, slog.New(slog.DiscardHandler))
+}
+
+// newTestEnvLogger is like newTestEnv with the server logging to logger.
+func newTestEnvLogger(t *testing.T, logger *slog.Logger) *testEnv {
+	t.Helper()
 	st, dsn := storetest.NewWithURL(t)
 	cfg, err := config.Parse([]byte("timezone: UTC"))
 	if err != nil {
@@ -124,7 +130,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	e := &testEnv{t: t, store: st, dsn: dsn, clock: &clock{now: time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)}}
-	e.srv = New(Options{Store: st, Sealer: sealer, Config: cfg, Logger: slog.New(slog.DiscardHandler), Now: e.clock.Now})
+	e.srv = New(Options{Store: st, Sealer: sealer, Config: cfg, Logger: logger, Now: e.clock.Now})
 	e.web = httptest.NewTLSServer(e.srv.WebHandler())
 	e.agent = httptest.NewTLSServer(e.srv.AgentHandler())
 	t.Cleanup(e.web.Close)

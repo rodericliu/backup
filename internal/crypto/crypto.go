@@ -114,6 +114,7 @@ const (
 	PrefixAgent    = "bat_" // long-lived agent token
 	PrefixRegister = "brt_" // one-time registration token
 	PrefixSession  = "bss_" // browser session
+	PrefixAPI      = "bk_"  // personal API token of MCP clients
 )
 
 // NewToken returns a random token with 256 bits of entropy.

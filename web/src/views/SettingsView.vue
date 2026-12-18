@@ -7,11 +7,12 @@ import { datetime } from '@/format'
 import UsersPanel from './settings/UsersPanel.vue'
 import AuditPanel from './settings/AuditPanel.vue'
 import AssistantPanel from './settings/AssistantPanel.vue'
+import ApiTokensPanel from './settings/ApiTokensPanel.vue'
 import PageHeader from '@/components/PageHeader.vue'
 
 const route = useRoute()
 const router = useRouter()
-// Users only see the account tab (PRD U-4).
+// Users only see the API token and account tabs (PRD U-4).
 const defaultTab = computed(() => (isAdmin.value ? 'users' : 'about'))
 const allowed = (tab: unknown): tab is string => typeof tab === 'string' && (isAdmin.value || !adminSettingsTabs.includes(tab))
 const tab = ref(allowed(route.query.tab) ? route.query.tab : defaultTab.value)
@@ -44,6 +45,7 @@ onMounted(async () => {
         <el-tab-pane :label="$t('settings.audit')" name="audit" lazy><AuditPanel /></el-tab-pane>
         <el-tab-pane :label="$t('settings.assistant')" name="assistant" lazy><AssistantPanel /></el-tab-pane>
       </template>
+      <el-tab-pane :label="$t('settings.apiTokens')" name="tokens" lazy><ApiTokensPanel /></el-tab-pane>
       <el-tab-pane :label="$t('settings.about')" name="about" lazy>
         <el-descriptions :column="1" border class="about">
           <el-descriptions-item :label="$t('users.me')">{{ user?.username }}</el-descriptions-item>

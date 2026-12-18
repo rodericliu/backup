@@ -139,6 +139,17 @@ export interface RegisterToken {
   token?: string
 }
 
+export interface APIToken {
+  id: number
+  user_id: number
+  username: string
+  note: string
+  created_at: string
+  expires_at: string
+  last_used_at?: string
+  token?: string
+}
+
 export type Tier = 'important' | 'normal'
 export type IncrMode = 'chained' | 'differential'
 
