@@ -168,12 +168,12 @@ func TestFullSuccess(t *testing.T) {
 	}
 
 	args, _ := os.ReadFile(filepath.Join(e.dir, "xtrabackup.args"))
-	for _, want := range []string{"--backup", "--stream=xbstream", "--slave-info", "--safe-slave-backup", "--parallel=4", "--throttle=40", "--extra-lsndir=" + req.JobDir} {
+	for _, want := range []string{"--backup", "--stream=xbstream", "--slave-info", "--parallel=4", "--throttle=40", "--extra-lsndir=" + req.JobDir} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("xtrabackup args %q missing %s", args, want)
 		}
 	}
-	if strings.Contains(string(args), "s3cret") || strings.Contains(string(args), "incremental") {
+	if strings.Contains(string(args), "s3cret") || strings.Contains(string(args), "incremental") || strings.Contains(string(args), "--safe-slave-backup") {
 		t.Errorf("unexpected xtrabackup args %q", args)
 	}
 	if !strings.Contains(e.mysqlLog(), "PURGE CHANGED_PAGE_BITMAPS BEFORE 1000") {

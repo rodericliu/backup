@@ -45,7 +45,7 @@ The agent runs this pipeline inside the container with `podman exec` (simplified
 ```bash
 xtrabackup --defaults-extra-file=<temporary cnf> \
   --backup --stream=xbstream \
-  --slave-info --safe-slave-backup \
+  --slave-info \
   --parallel=<N> [--throttle=<N>] \
   --target-dir=<job directory> --extra-lsndir=<job directory> \
   [--incremental-basedir=<job directory of the base backup>] \
@@ -56,7 +56,6 @@ xtrabackup --defaults-extra-file=<temporary cnf> \
 |---|---|
 | `--stream=xbstream` | Instead of writing an uncompressed backup to disk first, stream the data to stdout for zstd to compress |
 | `--slave-info` | Record the master binlog file and position that the replica corresponds to, used to rebuild replication after a restore |
-| `--safe-slave-backup` | Stop the SQL thread briefly at the end of the backup to get a consistent replication position |
 | `--parallel` | Number of threads copying data files, set in the project configuration (default 4) |
 | `--throttle` | Limit IO operations per second; 0 means unlimited. Set in the project configuration |
 | `--extra-lsndir` | Also write `xtrabackup_checkpoints` and `xtrabackup_info` as regular files; the next incremental reads its base LSN from here |
@@ -67,6 +66,7 @@ Other details:
 - With `low_io_priority: true` in the agent configuration (the default), xtrabackup and zstd run under `ionice -c3` and `nice -n 19` to minimize the impact on the replica's workload.
 - Progress is reported every 5 seconds: the **compressed bytes written so far** and the write rate. The progress figure is therefore much smaller than the actual database size.
 - When the project's timeout (default 6 hours) is exceeded or the job is canceled in the web interface, the agent terminates xtrabackup inside the container, and the job is recorded as timed out or canceled.
+- `--safe-slave-backup` is not used, so the SQL thread keeps running during the backup. On Percona Server, xtrabackup uses backup locks automatically: `LOCK TABLES FOR BACKUP` is held while non-transactional tables such as MyISAM are copied, so the replication thread only waits when writing them; `LOCK BINLOG FOR BACKUP` is held while the replication position is read and blocks replication commits that would advance `Exec_Master_Log_Pos`, so the position matches the data. Stopping the SQL thread could instead cut an event group with MyISAM writes in half, and replaying it after the restart fails with error 1062. This requires the master to use ROW format (temporary tables are not replicated).
 
 For all options, see [The xtrabackup Option Reference](https://docs.percona.com/percona-xtrabackup/2.4/xtrabackup_bin/xbk_option_reference.html) and [Throttling Backups](https://docs.percona.com/percona-xtrabackup/2.4/advanced/throttling_backups.html).
 
@@ -87,7 +87,7 @@ After a success, the agent reads `from_lsn` and `to_lsn` from `xtrabackup_checkp
 
 Always, whether the job succeeded or not:
 
-- **Make sure the SQL thread is running**: `--safe-slave-backup` stops the SQL thread. If an interrupted backup left it stopped, the agent runs `START SLAVE SQL_THREAD` and logs it.
+- **Make sure the SQL thread is running**: if the SQL thread is stopped when the backup ends, the agent runs `START SLAVE SQL_THREAD` and logs it.
 - **Delete the temporary credentials file.**
 
 Only after a success:

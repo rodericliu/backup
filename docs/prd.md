@@ -243,11 +243,11 @@
 | E-2 | 预检查：`Slave_IO_Running` 与 `Slave_SQL_Running` 均为 Yes，`Seconds_Behind_Master` 小于阈值；不满足则任务失败并记录原因 | P0 |
 | E-3 | 预检查：备份目标磁盘剩余空间 > 该项目上次同类备份大小 × 1.5（无历史时按数据目录大小估算） | P0 |
 | E-4 | MySQL 凭据只在内存中持有；执行时写入容器可访问目录下的 600 权限临时 cnf，通过 `--defaults-extra-file` 传入，任务结束后删除；凭据不得出现在命令行参数中 | P0 |
-| E-5 | 备份命令：`podman exec <容器> xtrabackup --backup --stream=xbstream --slave-info --safe-slave-backup --parallel=N [--throttle=N] --extra-lsndir=<元数据目录> [--incremental-basedir=<基准元数据目录>]`，在容器内通过管道交给 `zstd -T<n> -<level>`，由 zstd 直接写入备份目录中的文件 | P0 |
+| E-5 | 备份命令：`podman exec <容器> xtrabackup --backup --stream=xbstream --slave-info --parallel=N [--throttle=N] --extra-lsndir=<元数据目录> [--incremental-basedir=<基准元数据目录>]`，在容器内通过管道交给 `zstd -T<n> -<level>`，由 zstd 直接写入备份目录中的文件 | P0 |
 | E-6 | 每 5 秒上报一次已写入字节数（压缩后）和速度 | P0 |
 | E-7 | 成功判定：xtrabackup 退出码为 0，且日志包含 `completed OK!`，且产物文件非空 | P0 |
 | E-8 | 提取并保存：from_lsn、to_lsn、主库 binlog 文件和位置（slave_info）、备份大小（压缩后）、耗时、是否使用了 changed page bitmap | P0 |
-| E-9 | 收尾：确认 `Slave_SQL_Running = Yes`，若因备份中断而停止则执行 `START SLAVE SQL_THREAD` 并记录 | P0 |
+| E-9 | 收尾：确认 `Slave_SQL_Running = Yes`，若已停止则执行 `START SLAVE SQL_THREAD` 并记录 | P0 |
 | E-10 | 超时（按项目配置）后终止 xtrabackup，任务记为“超时”，清理不完整文件 | P0 |
 | E-11 | 支持取消正在运行的任务（来自 Web 命令），行为同超时，状态记为“已取消” | P0 |
 | E-12 | 增量备份未使用 bitmap 时，任务标记为“警告” | P1 |
@@ -562,7 +562,7 @@ backup/
 | 未开启 bitmap 时增量需全盘扫描 | 每小时读 IO 接近全量，排班可能放不下 | 开启 `innodb_track_changed_pages`；任务记录是否使用 bitmap 并告警 |
 | `/nvme_data` 使用率 95% | fetisch / poppen 数据增长或 bitmap 文件可能写满磁盘 | 磁盘告警；bitmap 及时清理；尽快扩容或迁移 |
 | 备份与 kmv2、gays 数据目录在同一 HDD | 写备份与复制争抢 IO；单盘故障同时丢失数据和备份 | `--throttle` 限速；后续规划异地副本 |
-| `--safe-slave-backup` 短暂停止 SQL 线程 | 复制延迟短时上升 | 可接受；收尾时确保 SQL 线程恢复 |
+| 不使用 `--safe-slave-backup` | `STOP SLAVE SQL_THREAD` 若打断含 MyISAM 写入的事件组（超过 60 秒未完成），重启后会重放出 1062 | 主库为 ROW 格式，不复制临时表；MyISAM 一致性由 `LOCK TABLES FOR BACKUP` 保证，复制位点由 `LOCK BINLOG FOR BACKUP` 保证（会阻塞推进 `Exec_Master_Log_Pos` 的复制线程提交） |
 | 从库复制中断未被发现 | 备份内容过旧 | 预检查复制状态并作为失败原因记录、告警 |
 | 实际耗时超出排班预期 | 任务积压 | 串行队列 + 合并策略；甘特图超负荷提示；根据实测调整偏移量 |
 

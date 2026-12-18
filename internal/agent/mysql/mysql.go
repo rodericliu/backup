@@ -240,9 +240,8 @@ func yesNo(b bool) string {
 	return "No"
 }
 
-// EnsureSQLThread starts the SQL thread if it is stopped, which can happen when
-// a backup using --safe-slave-backup is interrupted (PRD E-9). It reports
-// whether the thread had to be started.
+// EnsureSQLThread starts the SQL thread if it is stopped after a backup (PRD
+// E-9). It reports whether the thread had to be started.
 func (c *Client) EnsureSQLThread(ctx context.Context) (started bool, err error) {
 	s, err := c.SlaveStatus(ctx)
 	if err != nil {

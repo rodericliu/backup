@@ -158,7 +158,7 @@ type run struct {
 	sql      *mysql.Client
 	defaults *mysql.DefaultsFile
 	scan     *logScanner
-	// started is set once xtrabackup runs and may have stopped the SQL thread.
+	// started is set once xtrabackup runs.
 	started bool
 }
 
@@ -248,7 +248,6 @@ func (r *run) xtrabackupArgs() []string {
 		"--backup",
 		"--stream=xbstream",
 		"--slave-info",
-		"--safe-slave-backup",
 		"--parallel=" + strconv.Itoa(p.Parallel),
 		"--target-dir=" + dir,
 		"--extra-lsndir=" + dir,
@@ -483,8 +482,7 @@ func (r *run) finish(ctx context.Context, err error) {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 
-	// E-9: --safe-slave-backup stops the SQL thread; make sure it runs again.
-	// Prechecks verified it was running, so only a backup can have stopped it.
+	// E-9: prechecks verified the SQL thread was running; make sure it still is.
 	if r.started {
 		started, serr := r.sql.EnsureSQLThread(cctx)
 		switch {

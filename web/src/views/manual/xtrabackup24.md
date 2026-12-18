@@ -43,7 +43,7 @@ agent 通过 `podman exec` 在容器内执行下面这条管道（为便于阅�
 ```bash
 xtrabackup --defaults-extra-file=<临时 cnf> \
   --backup --stream=xbstream \
-  --slave-info --safe-slave-backup \
+  --slave-info \
   --parallel=<N> [--throttle=<N>] \
   --target-dir=<任务目录> --extra-lsndir=<任务目录> \
   [--incremental-basedir=<基准备份的任务目录>] \
@@ -54,7 +54,6 @@ xtrabackup --defaults-extra-file=<临时 cnf> \
 |---|---|
 | `--stream=xbstream` | 不在磁盘上先落一份未压缩的备份，而是把数据以流的形式输出到 stdout，交给 zstd 压缩 |
 | `--slave-info` | 记录从库对应的主库 binlog 文件和位置，恢复后用来重建复制 |
-| `--safe-slave-backup` | 备份收尾时临时停止 SQL 线程，保证拿到一致的复制位点 |
 | `--parallel` | 并行拷贝数据文件的线程数，在项目配置中设置（默认 4） |
 | `--throttle` | 限制每秒的 IO 操作数，0 表示不限，在项目配置中设置 |
 | `--extra-lsndir` | 额外把 `xtrabackup_checkpoints`、`xtrabackup_info` 写成普通文件，下一次增量会从这里读取基准 LSN |
@@ -65,6 +64,7 @@ xtrabackup --defaults-extra-file=<临时 cnf> \
 - agent 配置 `low_io_priority: true`（默认开启）时，xtrabackup 和 zstd 都以 `ionice -c3` 和 `nice -n 19` 运行，尽量不影响从库上的业务。
 - 每 5 秒上报一次进度，内容是**已写入的压缩后字节数**和写入速度，所以进度数字会明显小于数据库的实际大小。
 - 超过项目的超时时间（默认 6 小时），或在页面上取消任务时，agent 会在容器内终止 xtrabackup，任务分别记为“超时”或“已取消”。
+- 不使用 `--safe-slave-backup`，备份期间不停止 SQL 线程。Percona Server 上 xtrabackup 自动使用 backup locks：拷贝 MyISAM 等非事务表时持有 `LOCK TABLES FOR BACKUP`，复制线程写这些表时只会等锁；读取复制位点时持有 `LOCK BINLOG FOR BACKUP`，它会阻塞推进 `Exec_Master_Log_Pos` 的复制线程提交，所以位点与数据一致。停止 SQL 线程反而可能把含 MyISAM 写入的事件组打断在中间，重启后重放报 1062。这要求主库使用 ROW 格式（不复制临时表）。
 
 参数的完整说明见官方文档 [The xtrabackup Option Reference](https://docs.percona.com/percona-xtrabackup/2.4/xtrabackup_bin/xbk_option_reference.html)、[Throttling Backups](https://docs.percona.com/percona-xtrabackup/2.4/advanced/throttling_backups.html)。
 
@@ -85,7 +85,7 @@ xtrabackup --defaults-extra-file=<临时 cnf> \
 
 无论成功与否，都会执行：
 
-- **确认 SQL 线程在运行**：`--safe-slave-backup` 会停止 SQL 线程。如果备份中断导致它没有恢复，agent 会执行 `START SLAVE SQL_THREAD` 并记录日志。
+- **确认 SQL 线程在运行**：如果 SQL 线程在备份结束时处于停止状态，agent 会执行 `START SLAVE SQL_THREAD` 并记录日志。
 - **删除临时凭据文件**。
 
 只在成功时执行：
